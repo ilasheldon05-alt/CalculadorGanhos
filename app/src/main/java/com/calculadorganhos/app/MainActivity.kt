@@ -261,5 +261,240 @@ class MainActivity : AppCompatActivity() {
         salvarNoHistorico: Boolean = false,
         origem: String = "MANUAL"
     ) {
+        val minKm = OfertaAccessibilityService.getMinKm(this)
+        val minHora = OfertaAccessibilityService.getMinHora(this)
+        val minMinuto = OfertaAccessibilityService.getMinMinuto(this)
 
-        
+        if (v <= 0.0 || k <= 0.0 || m <= 0.0) {
+            txtStatusRef.text = "Minimos salvos. Insira valores da corrida maiores que zero."
+            cKmRef.text = String.format(Locale.US, "KM: R$ 0.00 (min %.2f)", minKm)
+            cHoraRef.text = String.format(Locale.US, "Hora: R$ 0.00 (min %.2f)", minHora)
+            cMinRef.text = String.format(Locale.US, "Min: R$ 0.00 (min %.2f)", minMinuto)
+            cKmRef.setTextColor(Color.WHITE)
+            cHoraRef.setTextColor(Color.WHITE)
+            cMinRef.setTextColor(Color.WHITE)
+            return
+        }
+
+        val pKm = v / k
+        val pMin = v / m
+        val pHora = pMin * 60.0
+        val okKm = pKm >= minKm
+        val okHora = pHora >= minHora
+        val okMin = pMin >= minMinuto
+        val aprovada = okKm && okHora && okMin
+
+        cKmRef.text = String.format(Locale.US, "KM: R$ %.2f (min %.2f)", pKm, minKm)
+        cHoraRef.text = String.format(Locale.US, "Hora: R$ %.2f (min %.2f)", pHora, minHora)
+        cMinRef.text = String.format(Locale.US, "Min: R$ %.2f (min %.2f)", pMin, minMinuto)
+
+        cKmRef.setTextColor(if (okKm) Color.parseColor("#A5D6A7") else Color.parseColor("#FF8A80"))
+        cHoraRef.setTextColor(if (okHora) Color.parseColor("#A5D6A7") else Color.parseColor("#FF8A80"))
+        cMinRef.setTextColor(if (okMin) Color.parseColor("#A5D6A7") else Color.parseColor("#FF8A80"))
+
+        txtStatusRef.text = if (aprovada) "OFERTA BOA" else "ABAIXO DO MINIMO"
+
+        if (salvarNoHistorico) {
+            adicionarAoHistorico(origem, v, k, m, aprovada)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        val prefs = getSharedPreferences(OfertaAccessibilityService.PREFS_NAME, Context.MODE_PRIVATE)
+
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(Color.parseColor("#121212"))
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(36, 48, 36, 48)
+        }
+
+        fun lbl(t: String, s: Float = 16f, b: Boolean = false): TextView {
+            return TextView(this).apply {
+                text = t
+                textSize = s
+                setTextColor(Color.WHITE)
+                if (b) setTypeface(typeface, Typeface.BOLD)
+                setPadding(0, 14, 0, 8)
+            }
+        }
+
+        fun num(h: String, inicial: String = ""): EditText {
+            return EditText(this).apply {
+                hint = h
+                setText(inicial)
+                setHintTextColor(Color.GRAY)
+                setTextColor(Color.WHITE)
+                setBackgroundColor(Color.parseColor("#1E1E1E"))
+                inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+                setPadding(24, 20, 24, 20)
+            }
+        }
+
+        fun card(): TextView {
+            return TextView(this).apply {
+                textSize = 17f
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                setBackgroundColor(Color.parseColor("#1E1E1E"))
+                setPadding(24, 18, 24, 18)
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                    setMargins(0, 0, 0, 12)
+                }
+            }
+        }
+
+        fun parseDoubleSeguro(texto: String, padrao: Double): Double {
+            val limpo = texto.trim().replace(",", ".")
+            val convertido = limpo.toDoubleOrNull() ?: padrao
+            return if (convertido < 0.01) 0.01 else convertido
+        }
+
+        box.addView(lbl("Calculadora de Ganhos", 24f, true))
+
+        btnAcessibilidade = Button(this).apply {
+            text = "1. ATIVAR ACESSIBILIDADE (DESATIVADO)"
+            setBackgroundColor(Color.parseColor("#1565C0"))
+            setTextColor(Color.WHITE)
+            setOnClickListener {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+        }
+        box.addView(btnAcessibilidade)
+
+        btnSobreposicao = Button(this).apply {
+            text = "2. PERMITIR SOBREPOSICAO (DESATIVADO)"
+            setBackgroundColor(Color.parseColor("#6A1B9A"))
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                setMargins(0, 10, 0, 0)
+            }
+            setOnClickListener {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:$packageName")
+                        )
+                    )
+                }
+            }
+        }
+        box.addView(btnSobreposicao)
+
+        atualizarEstadoPermissoes()
+
+        txtLeitura = lbl(OfertaAccessibilityService.ultimaLeitura, 15f, false).apply {
+            setTextColor(Color.parseColor("#FFE082"))
+            setBackgroundColor(Color.parseColor("#1E1E1E"))
+            setPadding(24, 18, 24, 18)
+        }
+        box.addView(txtLeitura)
+
+        box.addView(lbl("Configurar Minimos (editavel)", 18f, true))
+
+        box.addView(lbl("Minimo por KM (R$)"))
+        val edtMinKm = num("Ex: 1.50", OfertaAccessibilityService.getMinKm(this).toString())
+        box.addView(edtMinKm)
+
+        box.addView(lbl("Minimo por Hora (R$)"))
+        val edtMinHora = num("Ex: 26.00", OfertaAccessibilityService.getMinHora(this).toString())
+        box.addView(edtMinHora)
+
+        box.addView(lbl("Minimo por Minuto (R$)"))
+        val edtMinMin = num("Ex: 0.40", OfertaAccessibilityService.getMinMinuto(this).toString())
+        box.addView(edtMinMin)
+
+        val btnSalvarMin = Button(this).apply {
+            text = "SALVAR MINIMOS"
+            setBackgroundColor(Color.parseColor("#EF6C00"))
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                setMargins(0, 12, 0, 18)
+            }
+        }
+        box.addView(btnSalvarMin)
+
+        box.addView(lbl("Simular / Testar Oferta", 18f, true))
+
+        val btnImagem = Button(this).apply {
+            text = "TESTAR COM IMAGEM (PRINT)"
+            setBackgroundColor(Color.parseColor("#00838F"))
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                setMargins(0, 4, 0, 12)
+            }
+            setOnClickListener {
+                seletorImagem.launch("image/*")
+            }
+        }
+        box.addView(btnImagem)
+
+        box.addView(lbl("Valor da corrida (R$)"))
+        val edtValor = num("Ex: 14.50")
+        box.addView(edtValor)
+
+        box.addView(lbl("Distancia (km)"))
+        val edtKm = num("Ex: 6.2")
+        box.addView(edtKm)
+
+        box.addView(lbl("Tempo (min)"))
+        val edtMin = num("Ex: 22")
+        box.addView(edtMin)
+
+        val btnCalc = Button(this).apply {
+            text = "CALCULAR"
+            setBackgroundColor(Color.parseColor("#2E7D32"))
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                setMargins(0, 12, 0, 12)
+            }
+        }
+        box.addView(btnCalc)
+
+        val txtStatus = lbl("Preencha valor, km e minutos.", 16f, true)
+        box.addView(txtStatus)
+
+        val cKm = card()
+        val cHora = card()
+        val cMin = card()
+        box.addView(cKm)
+        box.addView(cHora)
+        box.addView(cMin)
+
+        box.addView(lbl("Histórico de Corridas", 18f, true))
+
+        val btnLimparHistorico = Button(this).apply {
+            text = "LIMPAR HISTÓRICO"
+            setBackgroundColor(Color.parseColor("#8E24AA"))
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                setMargins(0, 4, 0, 12)
+            }
+            setOnClickListener { limparHistorico() }
+        }
+        box.addView(btnLimparHistorico)
+
+        txtHistoricoRef = TextView(this).apply {
+            textSize = 14f
+            setTextColor(Color.parseColor("#E0E0E0"))
+            setBackgroundColor(Color.parseColor("#1E1E1E"))
+            setPadding(24, 18, 24, 18)
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                setMargins(0, 0, 0, 24)
+            }
+        }
+        box.addView(txtHistoricoRef)
+
+        txtStatusRef = txtStatus
+        cKmRef = cKm
+        cHoraRef = cHora
+        cMinRef = cMin
+        edtValorRef = edtValor
+        edtKmRef = edtKm
+        edtMinRef = edtMin
+
+        fun salvarMinimos(): Triple
