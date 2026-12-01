@@ -23,6 +23,7 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.util.Locale
@@ -107,11 +108,11 @@ class MainActivity : AppCompatActivity() {
         try {
             val imagem = InputImage.fromFilePath(this, uri)
             val reconhecedor = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-            txtStatusRef.text = "Lendo texto da imagem..."
+            txtStatusRef.text = "A ler texto da imagem..."
 
             reconhecedor.process(imagem)
-                .addOnSuccessListener { visaoTexto ->
-                    val textoExtraido = visaoTexto.text.orEmpty().trim()
+                .addOnSuccessListener { visaoTexto: Text ->
+                    val textoExtraido = visaoTexto.text.trim()
                     if (textoExtraido.isEmpty()) {
                         txtStatusRef.text = "Nenhum texto encontrado na imagem."
                         return@addOnSuccessListener
@@ -132,8 +133,8 @@ class MainActivity : AppCompatActivity() {
                         txtLeitura.text = "Texto da foto: ${textoExtraido.replace("\n", " | ").take(180)}"
                     }
                 }
-                .addOnFailureListener {
-                    txtStatusRef.text = "Erro ao ler imagem: ${it.localizedMessage ?: "falha OCR"}"
+                .addOnFailureListener { erro: Exception ->
+                    txtStatusRef.text = "Erro ao ler imagem: ${erro.localizedMessage ?: "falha OCR"}"
                 }
         } catch (e: Exception) {
             txtStatusRef.text = "Erro ao abrir imagem: ${e.localizedMessage ?: "falha"}"
@@ -392,50 +393,3 @@ class MainActivity : AppCompatActivity() {
 
         fun calc() {
             salvarMinimos()
-            val v = edtValor.text.toString().trim().replace(",", ".").toDoubleOrNull() ?: 0.0
-            val k = edtKm.text.toString().trim().replace(",", ".").toDoubleOrNull() ?: 0.0
-            val m = edtMin.text.toString().trim().replace(",", ".").toDoubleOrNull() ?: 0.0
-            calcularOferta(v, k, m)
-        }
-
-        val w = object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                calc()
-            }
-            override fun afterTextChanged(s: Editable?) {}
-        }
-
-        edtMinKm.addTextChangedListener(w)
-        edtMinHora.addTextChangedListener(w)
-        edtMinMin.addTextChangedListener(w)
-        edtValor.addTextChangedListener(w)
-        edtKm.addTextChangedListener(w)
-        edtMin.addTextChangedListener(w)
-
-        btnSalvarMin.setOnClickListener {
-            salvarMinimos()
-            calc()
-            val msg = "Configuração salva com sucesso!"
-            txtStatus.text = msg
-            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-        }
-        btnCalc.setOnClickListener { calc() }
-        calc()
-
-        scroll.addView(box)
-        setContentView(scroll)
-    }
-
-    override fun onResume() {
-        super.onResume()
-        atualizarEstadoPermissoes()
-        handler.removeCallbacks(atualizadorLeitura)
-        handler.post(atualizadorLeitura)
-    }
-
-    override fun onPause() {
-        handler.removeCallbacks(atualizadorLeitura)
-        super.onPause()
-    }
-}
