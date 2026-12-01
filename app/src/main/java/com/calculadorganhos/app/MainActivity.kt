@@ -184,7 +184,7 @@ class MainActivity : AppCompatActivity() {
         try {
             val imagem = InputImage.fromFilePath(this, uri)
             val reconhecedor = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-            txtStatusRef.text = "Lendo texto da imagem..."
+            txtStatusRef.text = "A ler texto da imagem..."
 
             reconhecedor.process(imagem)
                 .addOnSuccessListener { visaoTexto: Text ->
@@ -224,8 +224,8 @@ class MainActivity : AppCompatActivity() {
         val kmMatch = Regex("""(\d+(?:[.,]\d{1,2})?)\s*km""", RegexOption.IGNORE_CASE).find(texto)
         val mMatch = Regex("""(\d+(?:[.,]\d{1,2})?)\s*m(?:\s|$)""", RegexOption.IGNORE_CASE).find(texto)
         val km = when {
-            kmMatch != null -> kmMatch.groupValues[1].replace(",", ".").toDoubleOrNull()
-            mMatch != null -> (mMatch.groupValues[1].replace(",", ".").toDoubleOrNull() ?: 0.0) / 1000.0
+            kmMatch != null -> kmMatch.groupValues.getOrNull(1)?.replace(",", ".")?.toDoubleOrNull()
+            mMatch != null -> (mMatch.groupValues.getOrNull(1)?.replace(",", ".")?.toDoubleOrNull() ?: 0.0) / 1000.0
             else -> null
         } ?: return null
 
@@ -233,11 +233,11 @@ class MainActivity : AppCompatActivity() {
         val minMatch = Regex("""(\d+(?:[.,]\d{1,2})?)\s*(?:min|mins|minutos?)""", RegexOption.IGNORE_CASE).find(texto)
         val minutos = when {
             hmMatch != null -> {
-                val h = hmMatch.groupValues[1].toDoubleOrNull() ?: 0.0
-                val m = hmMatch.groupValues[2].toDoubleOrNull() ?: 0.0
+                val h = hmMatch.groupValues.getOrNull(1)?.toDoubleOrNull() ?: 0.0
+                val m = hmMatch.groupValues.getOrNull(2)?.toDoubleOrNull() ?: 0.0
                 (h * 60.0) + m
             }
-            minMatch != null -> minMatch.groupValues[1].replace(",", ".").toDoubleOrNull()
+            minMatch != null -> minMatch.groupValues.getOrNull(1)?.replace(",", ".")?.toDoubleOrNull()
             else -> null
         } ?: return null
 
@@ -318,5 +318,249 @@ class MainActivity : AppCompatActivity() {
                 text = t
                 textSize = s
                 setTextColor(Color.WHITE)
-                if (b
-                    
+                if (b) setTypeface(typeface, Typeface.BOLD)
+                setPadding(0, 14, 0, 8)
+            }
+        }
+
+        fun num(h: String, inicial: String = ""): EditText {
+            return EditText(this).apply {
+                hint = h
+                setText(inicial)
+                setHintTextColor(Color.GRAY)
+                setTextColor(Color.WHITE)
+                setBackgroundColor(Color.parseColor("#1E1E1E"))
+                inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+                setPadding(24, 20, 24, 20)
+            }
+        }
+
+        fun card(): TextView {
+            return TextView(this).apply {
+                textSize = 17f
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                setBackgroundColor(Color.parseColor("#1E1E1E"))
+                setPadding(24, 18, 24, 18)
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                    setMargins(0, 0, 0, 12)
+                }
+            }
+        }
+
+        fun parseDoubleSeguro(texto: String, padrao: Double): Double {
+            val limpo = texto.trim().replace(",", ".")
+            val convertido = limpo.toDoubleOrNull() ?: padrao
+            return if (convertido < 0.01) 0.01 else convertido
+        }
+
+        box.addView(lbl("Calculadora de Ganhos", 24f, true))
+
+        btnAcessibilidade = Button(this).apply {
+            text = "1. ATIVAR ACESSIBILIDADE (DESATIVADO)"
+            setBackgroundColor(Color.parseColor("#1565C0"))
+            setTextColor(Color.WHITE)
+            setOnClickListener {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+        }
+        box.addView(btnAcessibilidade)
+
+        btnSobreposicao = Button(this).apply {
+            text = "2. PERMITIR SOBREPOSICAO (DESATIVADO)"
+            setBackgroundColor(Color.parseColor("#6A1B9A"))
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                setMargins(0, 10, 0, 0)
+            }
+            setOnClickListener {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:$packageName")
+                        )
+                    )
+                }
+            }
+        }
+        box.addView(btnSobreposicao)
+
+        atualizarEstadoPermissoes()
+
+        txtLeitura = lbl(OfertaAccessibilityService.ultimaLeitura, 15f, false).apply {
+            setTextColor(Color.parseColor("#FFE082"))
+            setBackgroundColor(Color.parseColor("#1E1E1E"))
+            setPadding(24, 18, 24, 18)
+        }
+        box.addView(txtLeitura)
+
+        box.addView(lbl("Configurar Minimos (editavel)", 18f, true))
+
+        box.addView(lbl("Minimo por KM (R$)"))
+        val edtMinKm = num("Ex: 1.50", OfertaAccessibilityService.getMinKm(this).toString())
+        box.addView(edtMinKm)
+
+        box.addView(lbl("Minimo por Hora (R$)"))
+        val edtMinHora = num("Ex: 26.00", OfertaAccessibilityService.getMinHora(this).toString())
+        box.addView(edtMinHora)
+
+        box.addView(lbl("Minimo por Minuto (R$)"))
+        val edtMinMin = num("Ex: 0.40", OfertaAccessibilityService.getMinMinuto(this).toString())
+        box.addView(edtMinMin)
+
+        val btnSalvarMin = Button(this).apply {
+            text = "SALVAR MINIMOS"
+            setBackgroundColor(Color.parseColor("#EF6C00"))
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                setMargins(0, 12, 0, 18)
+            }
+        }
+        box.addView(btnSalvarMin)
+
+        box.addView(lbl("Simular / Testar Oferta", 18f, true))
+
+        val btnImagem = Button(this).apply {
+            text = "TESTAR COM IMAGEM (PRINT)"
+            setBackgroundColor(Color.parseColor("#00838F"))
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                setMargins(0, 4, 0, 12)
+            }
+            setOnClickListener {
+                seletorImagem.launch("image/*")
+            }
+        }
+        box.addView(btnImagem)
+
+        box.addView(lbl("Valor da corrida (R$)"))
+        val edtValor = num("Ex: 14.50")
+        box.addView(edtValor)
+
+        box.addView(lbl("Distancia (km)"))
+        val edtKm = num("Ex: 6.2")
+        box.addView(edtKm)
+
+        box.addView(lbl("Tempo (min)"))
+        val edtMin = num("Ex: 22")
+        box.addView(edtMin)
+
+        val btnCalc = Button(this).apply {
+            text = "CALCULAR"
+            setBackgroundColor(Color.parseColor("#2E7D32"))
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                setMargins(0, 12, 0, 12)
+            }
+        }
+        box.addView(btnCalc)
+
+        val txtStatus = lbl("Preencha valor, km e minutos.", 16f, true)
+        box.addView(txtStatus)
+
+        val cKm = card()
+        val cHora = card()
+        val cMin = card()
+        box.addView(cKm)
+        box.addView(cHora)
+        box.addView(cMin)
+
+        box.addView(lbl("Histórico de Corridas", 18f, true))
+
+        val btnLimparHistorico = Button(this).apply {
+            text = "LIMPAR HISTÓRICO"
+            setBackgroundColor(Color.parseColor("#8E24AA"))
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                setMargins(0, 4, 0, 12)
+            }
+            setOnClickListener { limparHistorico() }
+        }
+        box.addView(btnLimparHistorico)
+
+        txtHistoricoRef = TextView(this).apply {
+            textSize = 14f
+            setTextColor(Color.parseColor("#E0E0E0"))
+            setBackgroundColor(Color.parseColor("#1E1E1E"))
+            setPadding(24, 18, 24, 18)
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                setMargins(0, 0, 0, 24)
+            }
+        }
+        box.addView(txtHistoricoRef)
+
+        txtStatusRef = txtStatus
+        cKmRef = cKm
+        cHoraRef = cHora
+        cMinRef = cMin
+        edtValorRef = edtValor
+        edtKmRef = edtKm
+        edtMinRef = edtMin
+
+        fun salvarMinimos(): Triple<Double, Double, Double> {
+            val mk = parseDoubleSeguro(edtMinKm.text.toString(), OfertaAccessibilityService.getMinKm(this))
+            val mh = parseDoubleSeguro(edtMinHora.text.toString(), OfertaAccessibilityService.getMinHora(this))
+            val mm = parseDoubleSeguro(edtMinMin.text.toString(), OfertaAccessibilityService.getMinMinuto(this))
+
+            prefs.edit()
+                .putString(OfertaAccessibilityService.KEY_MIN_KM, mk.toString())
+                .putString(OfertaAccessibilityService.KEY_MIN_HORA, mh.toString())
+                .putString(OfertaAccessibilityService.KEY_MIN_MINUTO, mm.toString())
+                .apply()
+
+            return Triple(mk, mh, mm)
+        }
+
+        fun calc(salvarHistorico: Boolean = false) {
+            salvarMinimos()
+            val v = edtValor.text.toString().trim().replace(",", ".").toDoubleOrNull() ?: 0.0
+            val k = edtKm.text.toString().trim().replace(",", ".").toDoubleOrNull() ?: 0.0
+            val m = edtMin.text.toString().trim().replace(",", ".").toDoubleOrNull() ?: 0.0
+            calcularOferta(v, k, m, salvarNoHistorico = salvarHistorico, origem = "MANUAL")
+        }
+
+        val w = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                calc(salvarHistorico = false)
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        }
+
+        edtMinKm.addTextChangedListener(w)
+        edtMinHora.addTextChangedListener(w)
+        edtMinMin.addTextChangedListener(w)
+        edtValor.addTextChangedListener(w)
+        edtKm.addTextChangedListener(w)
+        edtMin.addTextChangedListener(w)
+
+        btnSalvarMin.setOnClickListener {
+            salvarMinimos()
+            calc(salvarHistorico = false)
+            val msg = "Configuração salva com sucesso!"
+            txtStatus.text = msg
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        }
+        btnCalc.setOnClickListener { calc(salvarHistorico = true) }
+
+        atualizarVisualHistorico()
+        calc(salvarHistorico = false)
+
+        scroll.addView(box)
+        setContentView(scroll)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        atualizarEstadoPermissoes()
+        atualizarVisualHistorico()
+        handler.removeCallbacks(atualizadorLeitura)
+        handler.post(atualizadorLeitura)
+    }
+
+    override fun onPause() {
+        handler.removeCallbacks(atualizadorLeitura)
+        super.onPause()
+    }
+}
