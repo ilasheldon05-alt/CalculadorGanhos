@@ -12,7 +12,6 @@ import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
-import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -69,34 +68,34 @@ class OfertaAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val evento = event ?: return
-        if (
-            evento.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-            evento.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
-        ) return
-
         val pkg = evento.packageName?.toString() ?: ""
         if (pkg == packageName) return
+
+        garantirBolinhaNaTela()
 
         val agora = System.currentTimeMillis()
         if (agora - ultimoTempoLeituraMs < INTERVALO_LEITURA_MS) return
 
-        val root = rootInActiveWindow ?: return
         val textos = mutableListOf<String>()
-        coletarTextos(root, textos)
+        rootInActiveWindow?.let { coletarTextos(it, textos) }
+        evento.source?.let { coletarTextos(it, textos) }
         if (textos.isEmpty()) return
 
-        val textoTela = textos.joinToString(" | ")
-        val resultado = avaliarOferta(textoTela) ?: return
-
         ultimoTempoLeituraMs = agora
-        ultimaLeitura = resultado.resumo
+        val textoTela = textos.distinct().joinToString(" | ")
+        val resultado = avaliarOferta(textoTela)
 
-        if (resultado.resumo != ultimoResumoProcessado) {
-            ultimoResumoProcessado = resultado.resumo
-            ultimoTextoResumo = resultado.resumo
-            ultimaAprovada = resultado.aprovada
-            ultimoPorKm = resultado.porKm
-            atualizarVisualBolinha()
+        if (resultado != null) {
+            ultimaLeitura = resultado.resumo
+            if (resultado.resumo != ultimoResumoProcessado) {
+                ultimoResumoProcessado = resultado.resumo
+                ultimoTextoResumo = resultado.resumo
+                ultimaAprovada = resultado.aprovada
+                ultimoPorKm = resultado.porKm
+                atualizarVisualBolinha()
+            }
+        } else if (textoTela.contains("R$", ignoreCase = true) || textoTela.contains("km", ignoreCase = true)) {
+            ultimaLeitura = "Sem formato completo: ${textoTela.take(180)}"
         }
     }
 
@@ -111,6 +110,16 @@ class OfertaAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun parseValorBR(raw: String): Double? {
+        val limpo = raw.trim()
+        val normalizado = if (limpo.contains(",") && limpo.contains(".")) {
+            limpo.replace(".", "").replace(",", ".")
+        } else {
+            limpo.replace(",", ".")
+        }
+        return normalizado.toDoubleOrNull()
+    }
+
     private data class Avaliacao(
         val resumo: String,
         val aprovada: Boolean,
@@ -118,19 +127,23 @@ class OfertaAccessibilityService : AccessibilityService() {
     )
 
     private fun avaliarOferta(textoTela: String): Avaliacao? {
-        val valor = Regex("""R\$\s*(\d+(?:[.,]\d{1,2})?)""", RegexOption.IGNORE_CASE)
-            .find(textoTela)?.groupValues?.getOrNull(1)?.replace(",", ".")?.toDoubleOrNull() ?: return null
+        val valorMatch = Regex("""R\$\s*(\d{1,3}(?:[.,]\d{3})*(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)""", RegexOption.IGNORE_CASE)
+            .find(textoTela)
+        val valor = valorMatch?.groupValues?.getOrNull(1)?.let { parseValorBR(it) } ?: return null
 
-        val kmMatch = Regex("""(\d+(?:[.,]\d{1,2})?)\s*km\b""", RegexOption.IGNORE_CASE).find(textoTela)
-        val mMatch = Regex("""(\d+(?:[.,]\d{1,2})?)\s*m\b""", RegexOption.IGNORE_CASE).find(textoTela)
+        val kmMatch = Regex("""(\d+(?:[.,]\d{1,2})?)\s*km""", RegexOption.IGNORE_CASE).find(textoTela)
+        val mDistMatch = Regex("""(\d+(?:[.,]\d{1,2})?)\s*m(?:\s|\||$)""", RegexOption.IGNORE_CASE).find(textoTela)
         val km = when {
             kmMatch != null -> kmMatch.groupValues[1].replace(",", ".").toDoubleOrNull()
-            mMatch != null -> (mMatch.groupValues[1].replace(",", ".").toDoubleOrNull() ?: 0.0) / 1000.0
+            mDistMatch != null -> (mDistMatch.groupValues[1].replace(",", ".").toDoubleOrNull() ?: 0.0) / 1000.0
             else -> null
         } ?: return null
 
-        val hmMatch = Regex("""(\d+)\s*h\s*(\d+)\s*m(?:in)?\b""", RegexOption.IGNORE_CASE).find(textoTela)
-        val minMatch = Regex("""(\d+(?:[.,]\d{1,2})?)\s*(?:min|mins|minutos?|m)\b""", RegexOption.IGNORE_CASE).find(textoTela)
+        val hmMatch = Regex("""(\d+)\s*h\s*(\d+)\s*m""", RegexOption.IGNORE_CASE).find(textoTela)
+        val hOnlyMatch = Regex("""(\d+(?:[.,]\d{1,2})?)\s*h(?:\s|\||$)""", RegexOption.IGNORE_CASE).find(textoTela)
+        val minMatch = Regex("""(\d+(?:[.,]\d{1,2})?)\s*(?:min|mins|minutos?)""", RegexOption.IGNORE_CASE).find(textoTela)
+        val mTempoMatch = Regex("""(\d+)\s*m(?:\s|\||$)""", RegexOption.IGNORE_CASE).find(textoTela)
+
         val minutos = when {
             hmMatch != null -> {
                 val h = hmMatch.groupValues[1].toDoubleOrNull() ?: 0.0
@@ -138,6 +151,8 @@ class OfertaAccessibilityService : AccessibilityService() {
                 (h * 60.0) + m
             }
             minMatch != null -> minMatch.groupValues[1].replace(",", ".").toDoubleOrNull()
+            hOnlyMatch != null -> (hOnlyMatch.groupValues[1].replace(",", ".").toDoubleOrNull() ?: 0.0) * 60.0
+            mTempoMatch != null -> mTempoMatch.groupValues[1].toDoubleOrNull()
             else -> null
         } ?: return null
 
