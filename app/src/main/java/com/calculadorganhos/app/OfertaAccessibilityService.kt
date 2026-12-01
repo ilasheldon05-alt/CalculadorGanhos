@@ -95,7 +95,8 @@ class OfertaAccessibilityService : AccessibilityService() {
                 atualizarVisualBolinha()
             }
         } else if (textoTela.contains("R$", ignoreCase = true) || textoTela.contains("km", ignoreCase = true)) {
-            ultimaLeitura = "Sem formato completo: ${textoTela.take(180)}"
+            val amostra = textoTela.take(180)
+            ultimaLeitura = "Sem formato completo: $amostra"
         }
     }
 
@@ -110,16 +111,6 @@ class OfertaAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun parseValorBR(raw: String): Double? {
-        val limpo = raw.trim()
-        val normalizado = if (limpo.contains(",") && limpo.contains(".")) {
-            limpo.replace(".", "").replace(",", ".")
-        } else {
-            limpo.replace(",", ".")
-        }
-        return normalizado.toDoubleOrNull()
-    }
-
     private data class Avaliacao(
         val resumo: String,
         val aprovada: Boolean,
@@ -127,23 +118,19 @@ class OfertaAccessibilityService : AccessibilityService() {
     )
 
     private fun avaliarOferta(textoTela: String): Avaliacao? {
-        val valorMatch = Regex("""R\$\s*(\d{1,3}(?:[.,]\d{3})*(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)""", RegexOption.IGNORE_CASE)
-            .find(textoTela)
-        val valor = valorMatch?.groupValues?.getOrNull(1)?.let { parseValorBR(it) } ?: return null
+        val valor = Regex("""R\$\s*(\d+(?:[.,]\d{1,2})?)""", RegexOption.IGNORE_CASE)
+            .find(textoTela)?.groupValues?.getOrNull(1)?.replace(",", ".")?.toDoubleOrNull() ?: return null
 
-        val kmMatch = Regex("""(\d+(?:[.,]\d{1,2})?)\s*km""", RegexOption.IGNORE_CASE).find(textoTela)
-        val mDistMatch = Regex("""(\d+(?:[.,]\d{1,2})?)\s*m(?:\s|\||$)""", RegexOption.IGNORE_CASE).find(textoTela)
+        val kmMatch = Regex("""(\d+(?:[.,]\d{1,2})?)\s*km\b""", RegexOption.IGNORE_CASE).find(textoTela)
+        val mMatch = Regex("""(\d+(?:[.,]\d{1,2})?)\s*m\b""", RegexOption.IGNORE_CASE).find(textoTela)
         val km = when {
             kmMatch != null -> kmMatch.groupValues[1].replace(",", ".").toDoubleOrNull()
-            mDistMatch != null -> (mDistMatch.groupValues[1].replace(",", ".").toDoubleOrNull() ?: 0.0) / 1000.0
+            mMatch != null -> (mMatch.groupValues[1].replace(",", ".").toDoubleOrNull() ?: 0.0) / 1000.0
             else -> null
         } ?: return null
 
-        val hmMatch = Regex("""(\d+)\s*h\s*(\d+)\s*m""", RegexOption.IGNORE_CASE).find(textoTela)
-        val hOnlyMatch = Regex("""(\d+(?:[.,]\d{1,2})?)\s*h(?:\s|\||$)""", RegexOption.IGNORE_CASE).find(textoTela)
-        val minMatch = Regex("""(\d+(?:[.,]\d{1,2})?)\s*(?:min|mins|minutos?)""", RegexOption.IGNORE_CASE).find(textoTela)
-        val mTempoMatch = Regex("""(\d+)\s*m(?:\s|\||$)""", RegexOption.IGNORE_CASE).find(textoTela)
-
+        val hmMatch = Regex("""(\d+)\s*h\s*(\d+)\s*m(?:in)?\b""", RegexOption.IGNORE_CASE).find(textoTela)
+        val minMatch = Regex("""(\d+(?:[.,]\d{1,2})?)\s*(?:min|mins|minutos?|m)\b""", RegexOption.IGNORE_CASE).find(textoTela)
         val minutos = when {
             hmMatch != null -> {
                 val h = hmMatch.groupValues[1].toDoubleOrNull() ?: 0.0
@@ -151,8 +138,6 @@ class OfertaAccessibilityService : AccessibilityService() {
                 (h * 60.0) + m
             }
             minMatch != null -> minMatch.groupValues[1].replace(",", ".").toDoubleOrNull()
-            hOnlyMatch != null -> (hOnlyMatch.groupValues[1].replace(",", ".").toDoubleOrNull() ?: 0.0) * 60.0
-            mTempoMatch != null -> mTempoMatch.groupValues[1].toDoubleOrNull()
             else -> null
         } ?: return null
 
@@ -172,7 +157,7 @@ class OfertaAccessibilityService : AccessibilityService() {
 
         val resumo = String.format(
             Locale.US,
-            "[%s] R$ %.2f | %.1f km | %.0f min\nR$ %.2f/km · R$ %.2f/h · R$ %.2f/min",
+            "[%s] R$\%.2f \vert{} \%.1f km \vert{} \%.0f min\nR$ %.2f/km · R$ %.2f/h · R$ %.2f/min",
             status, valor, km, minutos, porKm, porHora, porMin
         )
         return Avaliacao(resumo, aprovada, porKm)
@@ -335,66 +320,3 @@ class OfertaAccessibilityService : AccessibilityService() {
                 }
 
                 val params = WindowManager.LayoutParams(
-                    WindowManager.LayoutParams.MATCH_PARENT,
-                    WindowManager.LayoutParams.WRAP_CONTENT,
-                    tipoJanela,
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                    PixelFormat.TRANSLUCENT
-                ).apply {
-                    gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                    y = 420
-                }
-
-                container.setOnClickListener { removerCardExpandido() }
-                windowManager?.addView(container, params)
-                cardExpandidoView = container
-                txtCardTitulo = titulo
-                txtCardDetalhes = detalhes
-            }
-
-            val linhas = ultimoTextoResumo.split("\n")
-            cardExpandidoView?.setBackgroundColor(
-                when (ultimaAprovada) {
-                    true -> Color.parseColor("#E61B5E20")
-                    false -> Color.parseColor("#E6B71C1C")
-                    null -> Color.parseColor("#E6263238")
-                }
-            )
-            txtCardTitulo?.text = linhas.getOrElse(0) { "Calculador de Ganhos" }
-            txtCardDetalhes?.text = linhas.getOrElse(1) { ultimoTextoResumo }
-            expandido = true
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun removerCardExpandido() {
-        try {
-            cardExpandidoView?.let { windowManager?.removeView(it) }
-        } catch (_: Exception) {
-        } finally {
-            cardExpandidoView = null
-            txtCardTitulo = null
-            txtCardDetalhes = null
-            expandido = false
-        }
-    }
-
-    private fun removerTudo() {
-        removerCardExpandido()
-        try {
-            bolinhaView?.let { windowManager?.removeView(it) }
-        } catch (_: Exception) {
-        } finally {
-            bolinhaView = null
-        }
-    }
-
-    override fun onDestroy() {
-        removerTudo()
-        super.onDestroy()
-    }
-
-    override fun onInterrupt() {
-        removerTudo()
-    }
-}
