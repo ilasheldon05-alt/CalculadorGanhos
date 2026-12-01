@@ -79,12 +79,20 @@ class OfertaAccessibilityService : AccessibilityService() {
         val textos = mutableListOf<String>()
 
         try {
-            rootInActiveWindow?.let { coletarTextos(it, textos) }
+            rootInActiveWindow?.let { root ->
+                if (root.packageName?.toString() != packageName) {
+                    coletarTextos(root, textos)
+                }
+            }
         } catch (_: Exception) {
         }
 
         try {
-            evento.source?.let { coletarTextos(it, textos) }
+            evento.source?.let { src ->
+                if (src.packageName?.toString() != packageName) {
+                    coletarTextos(src, textos)
+                }
+            }
         } catch (_: Exception) {
         }
 
@@ -92,7 +100,11 @@ class OfertaAccessibilityService : AccessibilityService() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 windows?.forEach { win ->
                     try {
-                        win.root?.let { coletarTextos(it, textos) }
+                        val rootWin = win.root
+                        val winPkg = rootWin?.packageName?.toString() ?: ""
+                        if (winPkg != packageName) {
+                            rootWin?.let { coletarTextos(it, textos) }
+                        }
                     } catch (_: Exception) {
                     }
                 }
@@ -116,6 +128,7 @@ class OfertaAccessibilityService : AccessibilityService() {
                 atualizarVisualBolinha()
             }
         } else if (
+            pkg != packageName &&
             textoTela.contains("R$", ignoreCase = true) &&
             (textoTela.contains("km", ignoreCase = true) || textoTela.contains("min", ignoreCase = true))
         ) {
