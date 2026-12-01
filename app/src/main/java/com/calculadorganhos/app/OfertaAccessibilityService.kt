@@ -5,11 +5,14 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -49,11 +52,20 @@ class OfertaAccessibilityService : AccessibilityService() {
     private var ultimoTempoLeituraMs: Long = 0L
     private var ultimoResumoProcessado: String = ""
     private var windowManager: WindowManager? = null
-    private var overlayView: LinearLayout? = null
-    private var txtOverlayTitulo: TextView? = null
-    private var txtOverlayDetalhes: TextView? = null
+    private var bolinhaView: TextView? = null
+    private var cardExpandidoView: LinearLayout? = null
+    private var txtCardTitulo: TextView? = null
+    private var txtCardDetalhes: TextView? = null
+    private var expandido = false
+    private var ultimoTextoResumo = "Sem leitura ainda"
+    private var ultimaAprovada: Boolean? = null
+    private var ultimoPorKm: Double = 0.0
     private val handler = Handler(Looper.getMainLooper())
-    private val esconderRunnable = Runnable { removerOverlay() }
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        garantirBolinhaNaTela()
+    }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val evento = event ?: return
@@ -77,11 +89,14 @@ class OfertaAccessibilityService : AccessibilityService() {
         val resultado = avaliarOferta(textoTela) ?: return
 
         ultimoTempoLeituraMs = agora
-        ultimaLeitura = resultado.first
+        ultimaLeitura = resultado.resumo
 
-        if (resultado.first != ultimoResumoProcessado) {
-            ultimoResumoProcessado = resultado.first
-            mostrarOverlay(resultado.first, resultado.second)
+        if (resultado.resumo != ultimoResumoProcessado) {
+            ultimoResumoProcessado = resultado.resumo
+            ultimoTextoResumo = resultado.resumo
+            ultimaAprovada = resultado.aprovada
+            ultimoPorKm = resultado.porKm
+            atualizarVisualBolinha()
         }
     }
 
@@ -96,7 +111,13 @@ class OfertaAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun avaliarOferta(textoTela: String): Pair<String, Boolean>? {
+    private data class Avaliacao(
+        val resumo: String,
+        val aprovada: Boolean,
+        val porKm: Double
+    )
+
+    private fun avaliarOferta(textoTela: String): Avaliacao? {
         val valor = Regex("""R\$\s*(\d+(?:[.,]\d{1,2})?)""", RegexOption.IGNORE_CASE)
             .find(textoTela)?.groupValues?.getOrNull(1)?.replace(",", ".")?.toDoubleOrNull() ?: return null
 
@@ -122,10 +143,10 @@ class OfertaAccessibilityService : AccessibilityService() {
 
         if (valor <= 0.0 || km <= 0.0 || minutos <= 0.0) return null
 
-        val servicoContext: Context = this@OfertaAccessibilityService
-        val minKm = getMinKm(servicoContext)
-        val minHora = getMinHora(servicoContext)
-        val minMinuto = getMinMinuto(servicoContext)
+        val ctx: Context = this@OfertaAccessibilityService
+        val minKm = getMinKm(ctx)
+        val minHora = getMinHora(ctx)
+        val minMinuto = getMinMinuto(ctx)
 
         val porKm = valor / km
         val porMin = valor / minutos
@@ -139,10 +160,18 @@ class OfertaAccessibilityService : AccessibilityService() {
             "[%s] R$ %.2f | %.1f km | %.0f min\nR$ %.2f/km · R$ %.2f/h · R$ %.2f/min",
             status, valor, km, minutos, porKm, porHora, porMin
         )
-        return Pair(resumo, aprovada)
+        return Avaliacao(resumo, aprovada, porKm)
     }
 
-    private fun mostrarOverlay(resumo: String, aprovada: Boolean) {
+    private fun criarFundoBolinha(corHex: Int): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(corHex)
+            setStroke(4, Color.WHITE)
+        }
+    }
+
+    private fun garantirBolinhaNaTela() {
         val ctx: Context = this@OfertaAccessibilityService
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(ctx)) return
 
@@ -151,22 +180,16 @@ class OfertaAccessibilityService : AccessibilityService() {
                 if (windowManager == null) {
                     windowManager = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
                 }
-                if (overlayView == null) {
-                    val container = LinearLayout(ctx).apply {
-                        orientation = LinearLayout.VERTICAL
-                        setPadding(32, 24, 32, 24)
-                    }
-                    val titulo = TextView(ctx).apply {
-                        textSize = 18f
+                if (bolinhaView == null) {
+                    val tamanho = 136
+                    val bolinha = TextView(ctx).apply {
+                        text = "CG"
+                        textSize = 14f
                         setTextColor(Color.WHITE)
                         setTypeface(typeface, Typeface.BOLD)
+                        gravity = Gravity.CENTER
+                        background = criarFundoBolinha(Color.parseColor("#E6263238"))
                     }
-                    val detalhes = TextView(ctx).apply {
-                        textSize = 15f
-                        setTextColor(Color.WHITE)
-                    }
-                    container.addView(titulo)
-                    container.addView(detalhes)
 
                     val tipoJanela = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -176,53 +199,187 @@ class OfertaAccessibilityService : AccessibilityService() {
                     }
 
                     val params = WindowManager.LayoutParams(
-                        WindowManager.LayoutParams.MATCH_PARENT,
-                        WindowManager.LayoutParams.WRAP_CONTENT,
+                        tamanho,
+                        tamanho,
                         tipoJanela,
                         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                         PixelFormat.TRANSLUCENT
                     ).apply {
-                        gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                        y = 90
+                        gravity = Gravity.TOP or Gravity.START
+                        x = 24
+                        y = 260
                     }
 
-                    windowManager?.addView(container, params)
-                    overlayView = container
-                    txtOverlayTitulo = titulo
-                    txtOverlayDetalhes = detalhes
+                    var initialX = 0
+                    var initialY = 0
+                    var touchX = 0f
+                    var touchY = 0f
+                    var moveu = false
+
+                    bolinha.setOnTouchListener { _, event ->
+                        when (event.action) {
+                            MotionEvent.ACTION_DOWN -> {
+                                initialX = params.x
+                                initialY = params.y
+                                touchX = event.rawX
+                                touchY = event.rawY
+                                moveu = false
+                                true
+                            }
+                            MotionEvent.ACTION_MOVE -> {
+                                val dx = (event.rawX - touchX).toInt()
+                                val dy = (event.rawY - touchY).toInt()
+                                if (Math.abs(dx) > 10 || Math.abs(dy) > 10) {
+                                    moveu = true
+                                }
+                                params.x = Math.max(0, initialX + dx)
+                                params.y = Math.max(0, initialY + dy)
+                                windowManager?.updateViewLayout(bolinha, params)
+                                true
+                            }
+                            MotionEvent.ACTION_UP -> {
+                                if (!moveu) {
+                                    alternarCardExpandido()
+                                }
+                                true
+                            }
+                            else -> false
+                        }
+                    }
+
+                    windowManager?.addView(bolinha, params)
+                    bolinhaView = bolinha
                 }
-
-                val linhas = resumo.split("\n")
-                overlayView?.setBackgroundColor(
-                    if (aprovada) Color.parseColor("#E61B5E20") else Color.parseColor("#E6B71C1C")
-                )
-                txtOverlayTitulo?.text = linhas.getOrElse(0) { "" }
-                txtOverlayDetalhes?.text = linhas.getOrElse(1) { "" }
-
-                handler.removeCallbacks(esconderRunnable)
-                handler.postDelayed(esconderRunnable, 8000L)
+                atualizarVisualBolinha()
             } catch (_: Exception) {
             }
         }
     }
 
-    private fun removerOverlay() {
+    private fun atualizarVisualBolinha() {
+        handler.post {
+            try {
+                val cor = when (ultimaAprovada) {
+                    true -> Color.parseColor("#E61B5E20")
+                    false -> Color.parseColor("#E6B71C1C")
+                    null -> Color.parseColor("#E6263238")
+                }
+                bolinhaView?.background = criarFundoBolinha(cor)
+                bolinhaView?.text = if (ultimaAprovada == null) {
+                    "CG"
+                } else {
+                    String.format(Locale.US, "%.2f", ultimoPorKm)
+                }
+
+                if (expandido) {
+                    mostrarCardExpandido()
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun alternarCardExpandido() {
+        if (expandido) {
+            removerCardExpandido()
+        } else {
+            mostrarCardExpandido()
+        }
+    }
+
+    private fun mostrarCardExpandido() {
+        val ctx: Context = this@OfertaAccessibilityService
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(ctx)) return
+
         try {
-            overlayView?.let { windowManager?.removeView(it) }
+            if (windowManager == null) {
+                windowManager = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            }
+            if (cardExpandidoView == null) {
+                val container = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(32, 24, 32, 24)
+                }
+                val titulo = TextView(ctx).apply {
+                    textSize = 17f
+                    setTextColor(Color.WHITE)
+                    setTypeface(typeface, Typeface.BOLD)
+                }
+                val detalhes = TextView(ctx).apply {
+                    textSize = 14f
+                    setTextColor(Color.WHITE)
+                }
+                container.addView(titulo)
+                container.addView(detalhes)
+
+                val tipoJanela = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                } else {
+                    @Suppress("DEPRECATION")
+                    WindowManager.LayoutParams.TYPE_PHONE
+                }
+
+                val params = WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    tipoJanela,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    PixelFormat.TRANSLUCENT
+                ).apply {
+                    gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                    y = 420
+                }
+
+                container.setOnClickListener { removerCardExpandido() }
+                windowManager?.addView(container, params)
+                cardExpandidoView = container
+                txtCardTitulo = titulo
+                txtCardDetalhes = detalhes
+            }
+
+            val linhas = ultimoTextoResumo.split("\n")
+            cardExpandidoView?.setBackgroundColor(
+                when (ultimaAprovada) {
+                    true -> Color.parseColor("#E61B5E20")
+                    false -> Color.parseColor("#E6B71C1C")
+                    null -> Color.parseColor("#E6263238")
+                }
+            )
+            txtCardTitulo?.text = linhas.getOrElse(0) { "Calculador de Ganhos" }
+            txtCardDetalhes?.text = linhas.getOrElse(1) { ultimoTextoResumo }
+            expandido = true
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun removerCardExpandido() {
+        try {
+            cardExpandidoView?.let { windowManager?.removeView(it) }
         } catch (_: Exception) {
         } finally {
-            overlayView = null
-            txtOverlayTitulo = null
-            txtOverlayDetalhes = null
+            cardExpandidoView = null
+            txtCardTitulo = null
+            txtCardDetalhes = null
+            expandido = false
+        }
+    }
+
+    private fun removerTudo() {
+        removerCardExpandido()
+        try {
+            bolinhaView?.let { windowManager?.removeView(it) }
+        } catch (_: Exception) {
+        } finally {
+            bolinhaView = null
         }
     }
 
     override fun onDestroy() {
-        removerOverlay()
+        removerTudo()
         super.onDestroy()
     }
 
     override fun onInterrupt() {
-        removerOverlay()
+        removerTudo()
     }
 }
