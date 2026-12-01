@@ -18,6 +18,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import java.util.Locale
 
@@ -248,7 +249,9 @@ class MainActivity : AppCompatActivity() {
         btnSalvarMin.setOnClickListener {
             salvarMinimos()
             calc()
-            txtStatus.text = "Minimos salvos com sucesso."
+            val msg = "Configuração salva com sucesso!"
+            txtStatus.text = msg
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
         }
         btnCalc.setOnClickListener { calc() }
         calc()
