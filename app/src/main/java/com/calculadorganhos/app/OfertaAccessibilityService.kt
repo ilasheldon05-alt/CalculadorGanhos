@@ -1,109 +1,222 @@
 package com.calculadorganhos.app
 
-import android.accessibilityservice.AccessibilityService
-import android.view.accessibility.AccessibilityEvent
-import android.view.accessibility.AccessibilityNodeInfo
+import android.content.Context
+import android.content.Intent
+import android.graphics.Color
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import androidx.appcompat.app.AppCompatActivity
 import java.util.Locale
 
-class OfertaAccessibilityService : AccessibilityService() {
+class MainActivity : AppCompatActivity() {
 
-    companion object {
-        const val MIN_KM = 1.50
-        const val MIN_HORA = 26.00
-        const val MIN_MINUTO = 0.40
-        private const val INTERVALO_LEITURA_MS = 1000L
+    private lateinit var txtLeitura: TextView
 
-        @Volatile
-        var ultimaLeitura: String = "Aguardando oferta na tela..."
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        val prefs = getSharedPreferences(OfertaAccessibilityService.PREFS_NAME, Context.MODE_PRIVATE)
+
+        val scroll = ScrollView(this).apply { setBackgroundColor(Color.parseColor("#121212")) }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(36, 48, 36, 48)
+        }
+
+        fun lbl(t: String, s: Float = 16f, b: Boolean = false) = TextView(this).apply {
+            text = t
+            textSize = s
+            setTextColor(Color.WHITE)
+            if (b) setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, 14, 0, 8)
+        }
+
+        fun num(h: String, inicial: String = "") = EditText(this).apply {
+            hint = h
+            setText(inicial)
+            setHintTextColor(Color.GRAY)
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.parseColor("#1E1E1E"))
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setPadding(24, 20, 24, 20)
+        }
+
+        fun card() = TextView(this).apply {
+            textSize = 17f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.parseColor("#1E1E1E"))
+            setPadding(24, 18, 24, 18)
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, 12) }
+        }
+
+        box.addView(lbl("Calculadora de Ganhos", 24f, true))
+
+        box.addView(Button(this).apply {
+            text = "1. ATIVAR ACESSIBILIDADE"
+            setBackgroundColor(Color.parseColor("#1565C0"))
+            setTextColor(Color.WHITE)
+            setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        })
+
+        box.addView(Button(this).apply {
+            text = "2. PERMITIR SOBREPOSICAO"
+            setBackgroundColor(Color.parseColor("#6A1B9A"))
+            setTextColor(Color.WHITE)
+            setOnClickListener {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                }
+            }
+        })
+
+        txtLeitura = lbl(OfertaAccessibilityService.ultimaLeitura, 15f, false).apply {
+            setTextColor(Color.parseColor("#FFE082"))
+            setBackgroundColor(Color.parseColor("#1E1E1E"))
+            setPadding(24, 18, 24, 18)
+        }
+        box.addView(txtLeitura)
+
+        box.addView(lbl("Configurar Minimos (editavel)", 18f, true))
+
+        box.addView(lbl("Minimo por KM (R$)"))
+        val edtMinKm = num("Ex: 1.50", OfertaAccessibilityService.getMinKm(this).toString())
+        box.addView(edtMinKm)
+
+        box.addView(lbl("Minimo por Hora (R$)"))
+        val edtMinHora = num("Ex: 26.00", OfertaAccessibilityService.getMinHora(this).toString())
+        box.addView(edtMinHora)
+
+        box.addView(lbl("Minimo por Minuto (R$)"))
+        val edtMinMin = num("Ex: 0.40", OfertaAccessibilityService.getMinMinuto(this).toString())
+        box.addView(edtMinMin)
+
+        val btnSalvarMin = Button(this).apply {
+            text = "SALVAR MINIMOS"
+            setBackgroundColor(Color.parseColor("#EF6C00"))
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 12, 0, 18) }
+        }
+        box.addView(btnSalvarMin)
+
+        box.addView(lbl("Simular / Testar Oferta", 18f, true))
+
+        box.addView(lbl("Valor da corrida (R$)"))
+        val edtValor = num("Ex: 14.50")
+        box.addView(edtValor)
+
+        box.addView(lbl("Distancia (km)"))
+        val edtKm = num("Ex: 6.2")
+        box.addView(edtKm)
+
+        box.addView(lbl("Tempo (min)"))
+        val edtMin = num("Ex: 22")
+        box.addView(edtMin)
+
+        val btnCalc = Button(this).apply {
+            text = "CALCULAR"
+            setBackgroundColor(Color.parseColor("#2E7D32"))
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 12, 0, 12) }
+        }
+        box.addView(btnCalc)
+
+        val txtStatus = lbl("Preencha valor, km e minutos.", 16f, true)
+        box.addView(txtStatus)
+
+        val cKm = card()
+        val cHora = card()
+        val cMin = card()
+        box.addView(cKm)
+        box.addView(cHora)
+        box.addView(cMin)
+
+        fun salvarMinimos(): Triple<Double, Double, Double> {
+            val mk = edtMinKm.text.toString().replace(",", ".").toDoubleOrNull()?.coerceAtLeast(0.01) ?: OfertaAccessibilityService.getMinKm(this)
+            val mh = edtMinHora.text.toString().replace(",", ".").toDoubleOrNull()?.coerceAtLeast(0.01) ?: OfertaAccessibilityService.getMinHora(this)
+            val mm = edtMinMin.text.toString().replace(",", ".").toDoubleOrNull()?.coerceAtLeast(0.01) ?: OfertaAccessibilityService.getMinMinuto(this)
+
+            prefs.edit()
+                .putString(OfertaAccessibilityService.KEY_MIN_KM, mk.toString())
+                .putString(OfertaAccessibilityService.KEY_MIN_HORA, mh.toString())
+                .putString(OfertaAccessibilityService.KEY_MIN_MINUTO, mm.toString())
+                .apply()
+
+            return Triple(mk, mh, mm)
+        }
+
+        fun calc() {
+            val (minKm, minHora, minMinuto) = salvarMinimos()
+            val v = edtValor.text.toString().replace(",", ".").toDoubleOrNull() ?: 0.0
+            val k = edtKm.text.toString().replace(",", ".").toDoubleOrNull() ?: 0.0
+            val m = edtMin.text.toString().replace(",", ".").toDoubleOrNull() ?: 0.0
+
+            if (v <= 0.0 || k <= 0.0 || m <= 0.0) {
+                txtStatus.text = "Minimos salvos. Insira valores da corrida maiores que zero."
+                cKm.text = String.format(Locale.US, "KM: R$ 0.00 (min %.2f)", minKm)
+                cHora.text = String.format(Locale.US, "Hora: R$ 0.00 (min %.2f)", minHora)
+                cMin.text = String.format(Locale.US, "Min: R$ 0.00 (min %.2f)", minMinuto)
+                cKm.setTextColor(Color.WHITE)
+                cHora.setTextColor(Color.WHITE)
+                cMin.setTextColor(Color.WHITE)
+                return
+            }
+
+            val pKm = v / k
+            val pMin = v / m
+            val pHora = pMin * 60.0
+            val okKm = pKm >= minKm
+            val okHora = pHora >= minHora
+            val okMin = pMin >= minMinuto
+
+            cKm.text = String.format(Locale.US, "KM: R$ %.2f (min %.2f)", pKm, minKm)
+            cHora.text = String.format(Locale.US, "Hora: R$ %.2f (min %.2f)", pHora, minHora)
+            cMin.text = String.format(Locale.US, "Min: R$ %.2f (min %.2f)", pMin, minMinuto)
+
+            cKm.setTextColor(if (okKm) Color.parseColor("#A5D6A7") else Color.parseColor("#FF8A80"))
+            cHora.setTextColor(if (okHora) Color.parseColor("#A5D6A7") else Color.parseColor("#FF8A80"))
+            cMin.setTextColor(if (okMin) Color.parseColor("#A5D6A7") else Color.parseColor("#FF8A80"))
+
+            txtStatus.text = if (okKm && okHora && okMin) "OFERTA BOA" else "ABAIXO DO MINIMO"
+        }
+
+        val w = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { calc() }
+            override fun afterTextChanged(s: Editable?) {}
+        }
+
+        edtMinKm.addTextChangedListener(w)
+        edtMinHora.addTextChangedListener(w)
+        edtMinMin.addTextChangedListener(w)
+        edtValor.addTextChangedListener(w)
+        edtKm.addTextChangedListener(w)
+        edtMin.addTextChangedListener(w)
+
+        btnSalvarMin.setOnClickListener {
+            salvarMinimos()
+            calc()
+            txtStatus.text = "Minimos salvos com sucesso."
+        }
+        btnCalc.setOnClickListener { calc() }
+        calc()
+
+        scroll.addView(box)
+        setContentView(scroll)
     }
 
-    private var ultimoTempoLeituraMs: Long = 0L
-    private var ultimoResumoProcessado: String = ""
-
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        val evento = event ?: return
-        if (
-            evento.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-            evento.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
-        ) {
-            return
-        }
-
-        val agora = System.currentTimeMillis()
-        if (agora - ultimoTempoLeituraMs < INTERVALO_LEITURA_MS) {
-            return
-        }
-
-        val root = rootInActiveWindow ?: return
-        val textos = mutableListOf<String>()
-        coletarTextos(root, textos)
-        if (textos.isEmpty()) return
-
-        val textoTela = textos.joinToString(" | ")
-        val resumo = avaliarOferta(textoTela) ?: return
-
-        if (resumo != ultimoResumoProcessado || agora - ultimoTempoLeituraMs >= INTERVALO_LEITURA_MS) {
-            ultimoTempoLeituraMs = agora
-            ultimoResumoProcessado = resumo
-            ultimaLeitura = resumo
-        }
+    override fun onResume() {
+        super.onResume()
+        if (::txtLeitura.isInitialized) txtLeitura.text = OfertaAccessibilityService.ultimaLeitura
     }
-
-    private fun coletarTextos(node: AccessibilityNodeInfo?, destino: MutableList<String>) {
-        if (node == null) return
-        val texto = node.text?.toString()?.trim()
-        if (!texto.isNullOrEmpty()) {
-            destino.add(texto)
-        }
-        val desc = node.contentDescription?.toString()?.trim()
-        if (!desc.isNullOrEmpty() && desc != texto) {
-            destino.add(desc)
-        }
-        for (i in 0 until node.childCount) {
-            coletarTextos(node.getChild(i), destino)
-        }
-    }
-
-    private fun avaliarOferta(textoTela: String): String? {
-        val valor = Regex("""R\$\s*(\d+(?:[.,]\d{1,2})?)""", RegexOption.IGNORE_CASE)
-            .find(textoTela)
-            ?.groupValues?.getOrNull(1)
-            ?.replace(",", ".")
-            ?.toDoubleOrNull() ?: return null
-
-        val km = Regex("""(\d+(?:[.,]\d{1,2})?)\s*km\b""", RegexOption.IGNORE_CASE)
-            .find(textoTela)
-            ?.groupValues?.getOrNull(1)
-            ?.replace(",", ".")
-            ?.toDoubleOrNull() ?: return null
-
-        val minutos = Regex("""(\d+(?:[.,]\d{1,2})?)\s*(?:min|mins|minutos?)\b""", RegexOption.IGNORE_CASE)
-            .find(textoTela)
-            ?.groupValues?.getOrNull(1)
-            ?.replace(",", ".")
-            ?.toDoubleOrNull() ?: return null
-
-        if (valor <= 0.0 || km <= 0.0 || minutos <= 0.0) return null
-
-        val porKm = valor / km
-        val porMin = valor / minutos
-        val porHora = porMin * 60.0
-
-        val aprovada = porKm >= MIN_KM && porHora >= MIN_HORA && porMin >= MIN_MINUTO
-        val status = if (aprovada) "APROVADA" else "BAIXA"
-
-        return String.format(
-            Locale.US,
-            "[%s] R$ %.2f | %.1f km | %.0f min\nR$ %.2f/km · R$ %.2f/h · R$ %.2f/min",
-            status,
-            valor,
-            km,
-            minutos,
-            porKm,
-            porHora,
-            porMin
-        )
-    }
-
-    override fun onInterrupt() {}
 }
