@@ -1,5 +1,4 @@
 package com.calculadorganhos.app
-
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
