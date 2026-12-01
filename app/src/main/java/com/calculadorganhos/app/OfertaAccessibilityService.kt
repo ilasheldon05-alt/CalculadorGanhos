@@ -12,9 +12,11 @@ import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.util.Locale
@@ -55,8 +57,9 @@ class OfertaAccessibilityService : AccessibilityService() {
     private var cardExpandidoView: LinearLayout? = null
     private var txtCardTitulo: TextView? = null
     private var txtCardDetalhes: TextView? = null
+    private var txtCardMetas: TextView? = null
     private var expandido = false
-    private var ultimoTextoResumo = "Sem leitura ainda"
+    private var ultimoTextoResumo = "Nenhuma oferta calculada ainda.\nAguardando chamada na tela..."
     private var ultimaAprovada: Boolean? = null
     private var ultimoPorKm: Double = 0.0
     private val handler = Handler(Looper.getMainLooper())
@@ -206,7 +209,16 @@ class OfertaAccessibilityService : AccessibilityService() {
         return GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(corHex)
-            setStroke(4, Color.WHITE)
+            setStroke(5, Color.WHITE)
+        }
+    }
+
+    private fun criarFundoCard(corHex: Int): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 28f
+            setColor(corHex)
+            setStroke(3, Color.parseColor("#66FFFFFF"))
         }
     }
 
@@ -220,14 +232,17 @@ class OfertaAccessibilityService : AccessibilityService() {
                     windowManager = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
                 }
                 if (bolinhaView == null) {
-                    val tamanho = 136
+                    val tamanho = 144
                     val bolinha = TextView(ctx).apply {
                         text = "CG"
-                        textSize = 14f
+                        textSize = 15f
                         setTextColor(Color.WHITE)
                         setTypeface(typeface, Typeface.BOLD)
                         gravity = Gravity.CENTER
-                        background = criarFundoBolinha(Color.parseColor("#E6263238"))
+                        background = criarFundoBolinha(Color.parseColor("#F2263238"))
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                            elevation = 12f
+                        }
                     }
 
                     val tipoJanela = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -295,13 +310,22 @@ class OfertaAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun resetarLeituraBolinha() {
+        ultimoResumoProcessado = ""
+        ultimoTextoResumo = "Nenhuma oferta calculada ainda.\nAguardando chamada na tela..."
+        ultimaAprovada = null
+        ultimoPorKm = 0.0
+        ultimaLeitura = "Aguardando oferta na tela..."
+        atualizarVisualBolinha()
+    }
+
     private fun atualizarVisualBolinha() {
         handler.post {
             try {
                 val cor = when (ultimaAprovada) {
-                    true -> Color.parseColor("#E61B5E20")
-                    false -> Color.parseColor("#E6B71C1C")
-                    null -> Color.parseColor("#E6263238")
+                    true -> Color.parseColor("#F21B5E20")
+                    false -> Color.parseColor("#F2B71C1C")
+                    null -> Color.parseColor("#F2263238")
                 }
                 bolinhaView?.background = criarFundoBolinha(cor)
                 bolinhaView?.text = if (ultimaAprovada == null) {
@@ -337,19 +361,81 @@ class OfertaAccessibilityService : AccessibilityService() {
             if (cardExpandidoView == null) {
                 val container = LinearLayout(ctx).apply {
                     orientation = LinearLayout.VERTICAL
-                    setPadding(32, 24, 32, 24)
+                    setPadding(36, 28, 36, 28)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                        elevation = 16f
+                    }
                 }
+
+                val topoRow = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+
                 val titulo = TextView(ctx).apply {
-                    textSize = 17f
+                    textSize = 18f
                     setTextColor(Color.WHITE)
                     setTypeface(typeface, Typeface.BOLD)
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 }
-                val detalhes = TextView(ctx).apply {
-                    textSize = 14f
+
+                val btnFechar = TextView(ctx).apply {
+                    text = "✕"
+                    textSize = 18f
                     setTextColor(Color.WHITE)
+                    setTypeface(typeface, Typeface.BOLD)
+                    setPadding(24, 6, 12, 6)
+                    setOnClickListener { removerCardExpandido() }
                 }
-                container.addView(titulo)
+
+                topoRow.addView(titulo)
+                topoRow.addView(btnFechar)
+
+                val detalhes = TextView(ctx).apply {
+                    textSize = 15f
+                    setTextColor(Color.WHITE)
+                    setPadding(0, 12, 0, 10)
+                }
+
+                val metas = TextView(ctx).apply {
+                    textSize = 13f
+                    setTextColor(Color.parseColor("#E0E0E0"))
+                    setPadding(0, 0, 0, 16)
+                }
+
+                val acoesRow = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                }
+
+                val btnReset = Button(ctx).apply {
+                    text = "RESETAR CG"
+                    textSize = 12f
+                    setTextColor(Color.WHITE)
+                    setBackgroundColor(Color.parseColor("#37474F"))
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        setMargins(0, 0, 12, 0)
+                    }
+                    setOnClickListener { resetarLeituraBolinha() }
+                }
+
+                val btnOcultar = Button(ctx).apply {
+                    text = "FECHAR"
+                    textSize = 12f
+                    setTextColor(Color.WHITE)
+                    setBackgroundColor(Color.parseColor("#212121"))
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        setMargins(12, 0, 0, 0)
+                    }
+                    setOnClickListener { removerCardExpandido() }
+                }
+
+                acoesRow.addView(btnReset)
+                acoesRow.addView(btnOcultar)
+
+                container.addView(topoRow)
                 container.addView(detalhes)
+                container.addView(metas)
+                container.addView(acoesRow)
 
                 val tipoJanela = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -366,7 +452,9 @@ class OfertaAccessibilityService : AccessibilityService() {
                     PixelFormat.TRANSLUCENT
                 ).apply {
                     gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                    y = 420
+                    x = 24
+                    y = 430
+                    width = WindowManager.LayoutParams.MATCH_PARENT
                 }
 
                 container.setOnClickListener { removerCardExpandido() }
@@ -374,18 +462,26 @@ class OfertaAccessibilityService : AccessibilityService() {
                 cardExpandidoView = container
                 txtCardTitulo = titulo
                 txtCardDetalhes = detalhes
+                txtCardMetas = metas
             }
 
+            val corFundo = when (ultimaAprovada) {
+                true -> Color.parseColor("#F21B5E20")
+                false -> Color.parseColor("#F2B71C1C")
+                null -> Color.parseColor("#F2263238")
+            }
+            cardExpandidoView?.background = criarFundoCard(corFundo)
+
             val linhas = ultimoTextoResumo.split("\n")
-            cardExpandidoView?.setBackgroundColor(
-                when (ultimaAprovada) {
-                    true -> Color.parseColor("#E61B5E20")
-                    false -> Color.parseColor("#E6B71C1C")
-                    null -> Color.parseColor("#E6263238")
-                }
-            )
             txtCardTitulo?.text = linhas.getOrElse(0) { "Calculador de Ganhos" }
             txtCardDetalhes?.text = linhas.getOrElse(1) { ultimoTextoResumo }
+            txtCardMetas?.text = String.format(
+                Locale.US,
+                "Mínimos ativos: R$ %.2f/km · R$ %.2f/h · R$ %.2f/min",
+                getMinKm(ctx),
+                getMinHora(ctx),
+                getMinMinuto(ctx)
+            )
             expandido = true
         } catch (_: Exception) {
         }
@@ -399,6 +495,7 @@ class OfertaAccessibilityService : AccessibilityService() {
             cardExpandidoView = null
             txtCardTitulo = null
             txtCardDetalhes = null
+            txtCardMetas = null
             expandido = false
         }
     }
