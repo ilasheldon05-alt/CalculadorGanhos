@@ -34,31 +34,37 @@ class MainActivity : AppCompatActivity() {
             setPadding(36, 48, 36, 48)
         }
 
-        fun lbl(t: String, s: Float = 16f, b: Boolean = false) = TextView(this).apply {
-            text = t
-            textSize = s
-            setTextColor(Color.WHITE)
-            if (b) setTypeface(typeface, Typeface.BOLD)
-            setPadding(0, 14, 0, 8)
+        fun lbl(t: String, s: Float = 16f, b: Boolean = false): TextView {
+            return TextView(this).apply {
+                text = t
+                textSize = s
+                setTextColor(Color.WHITE)
+                if (b) setTypeface(typeface, Typeface.BOLD)
+                setPadding(0, 14, 0, 8)
+            }
         }
 
-        fun num(h: String, inicial: String = "") = EditText(this).apply {
-            hint = h
-            setText(inicial)
-            setHintTextColor(Color.GRAY)
-            setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#1E1E1E"))
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-            setPadding(24, 20, 24, 20)
+        fun num(h: String, inicial: String = ""): EditText {
+            return EditText(this).apply {
+                hint = h
+                setText(inicial)
+                setHintTextColor(Color.GRAY)
+                setTextColor(Color.WHITE)
+                setBackgroundColor(Color.parseColor("#1E1E1E"))
+                inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+                setPadding(24, 20, 24, 20)
+            }
         }
 
-        fun card() = TextView(this).apply {
-            textSize = 17f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#1E1E1E"))
-            setPadding(24, 18, 24, 18)
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, 12) }
+        fun card(): TextView {
+            return TextView(this).apply {
+                textSize = 17f
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                setBackgroundColor(Color.parseColor("#1E1E1E"))
+                setPadding(24, 18, 24, 18)
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, 12) }
+            }
         }
 
         fun parseDoubleSeguro(texto: String, padrao: Double): Double {
@@ -216,5 +222,14 @@ class MainActivity : AppCompatActivity() {
             txtStatus.text = "Minimos salvos com sucesso."
         }
         btnCalc.setOnClickListener { calc() }
+        calc()
 
-        
+        scroll.addView(box)
+        setContentView(scroll)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::txtLeitura.isInitialized) txtLeitura.text = OfertaAccessibilityService.ultimaLeitura
+    }
+}
