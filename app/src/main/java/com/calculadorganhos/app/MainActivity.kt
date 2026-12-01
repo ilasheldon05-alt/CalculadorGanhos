@@ -497,4 +497,69 @@ class MainActivity : AppCompatActivity() {
         edtKmRef = edtKm
         edtMinRef = edtMin
 
-        fun salvarMinimos(): Triple
+                fun salvarMinimos(): Triple<Double, Double, Double> {
+            val mk = parseDoubleSeguro(edtMinKm.text.toString(), OfertaAccessibilityService.getMinKm(this))
+            val mh = parseDoubleSeguro(edtMinHora.text.toString(), OfertaAccessibilityService.getMinHora(this))
+            val mm = parseDoubleSeguro(edtMinMin.text.toString(), OfertaAccessibilityService.getMinMinuto(this))
+
+            prefs.edit()
+                .putString(OfertaAccessibilityService.KEY_MIN_KM, mk.toString())
+                .putString(OfertaAccessibilityService.KEY_MIN_HORA, mh.toString())
+                .putString(OfertaAccessibilityService.KEY_MIN_MINUTO, mm.toString())
+                .apply()
+
+            return Triple(mk, mh, mm)
+        }
+
+        fun calc(salvarHistorico: Boolean = false) {
+            salvarMinimos()
+            val v = edtValor.text.toString().trim().replace(",", ".").toDoubleOrNull() ?: 0.0
+            val k = edtKm.text.toString().trim().replace(",", ".").toDoubleOrNull() ?: 0.0
+            val m = edtMin.text.toString().trim().replace(",", ".").toDoubleOrNull() ?: 0.0
+            calcularOferta(v, k, m, salvarNoHistorico = salvarHistorico, origem = "MANUAL")
+        }
+
+        val w = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                calc(salvarHistorico = false)
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        }
+
+        edtMinKm.addTextChangedListener(w)
+        edtMinHora.addTextChangedListener(w)
+        edtMinMin.addTextChangedListener(w)
+        edtValor.addTextChangedListener(w)
+        edtKm.addTextChangedListener(w)
+        edtMin.addTextChangedListener(w)
+
+        btnSalvarMin.setOnClickListener {
+            salvarMinimos()
+            calc(salvarHistorico = false)
+            val msg = "Configuração salva com sucesso!"
+            txtStatus.text = msg
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        }
+        btnCalc.setOnClickListener { calc(salvarHistorico = true) }
+
+        atualizarVisualHistorico()
+        calc(salvarHistorico = false)
+
+        scroll.addView(box)
+        setContentView(scroll)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        atualizarEstadoPermissoes()
+        atualizarVisualHistorico()
+        handler.removeCallbacks(atualizadorLeitura)
+        handler.post(atualizadorLeitura)
+    }
+
+    override fun onPause() {
+        handler.removeCallbacks(atualizadorLeitura)
+        super.onPause()
+    }
+}
