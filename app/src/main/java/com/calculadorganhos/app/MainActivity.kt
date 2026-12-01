@@ -20,11 +20,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.text.TextRecognition
-import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -50,11 +46,6 @@ class MainActivity : AppCompatActivity() {
 
     private var ultimaLeituraObservada: String = ""
     private val handler = Handler(Looper.getMainLooper())
-
-    private val seletorImagem = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-        if (uri == null) return@registerForActivityResult
-        processarImagemOferta(uri)
-    }
 
     private val atualizadorLeitura = object : Runnable {
         override fun run() {
@@ -177,43 +168,6 @@ class MainActivity : AppCompatActivity() {
         val (valor, km, minutos) = dados
         val aprovada = isOfertaAprovada(valor, km, minutos)
         adicionarAoHistorico("AUTO", valor, km, minutos, aprovada)
-    }
-
-    private fun processarImagemOferta(uri: Uri) {
-        try {
-            val imagem = InputImage.fromFilePath(this, uri)
-            val reconhecedor = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-            txtStatusRef.text = "A ler texto da imagem..."
-
-            reconhecedor.process(imagem)
-                .addOnSuccessListener { visaoTexto ->
-                    val textoExtraido = visaoTexto.text.trim()
-                    if (textoExtraido.isEmpty()) {
-                        txtStatusRef.text = "Nenhum texto encontrado na imagem."
-                        return@addOnSuccessListener
-                    }
-
-                    val dados = extrairDadosOferta(textoExtraido)
-                    if (dados != null) {
-                        val (valor, km, minutos) = dados
-                        edtValorRef.setText(String.format(Locale.US, "%.2f", valor))
-                        edtKmRef.setText(String.format(Locale.US, "%.1f", km))
-                        edtMinRef.setText(String.format(Locale.US, "%.0f", minutos))
-                        OfertaAccessibilityService.ultimaLeitura =
-                            "[IMAGEM] R$ %.2f | %.1f km | %.0f min".format(Locale.US, valor, km, minutos)
-                        txtLeitura.text = OfertaAccessibilityService.ultimaLeitura
-                        calcularOferta(valor, km, minutos, salvarNoHistorico = true, origem = "PRINT")
-                    } else {
-                        txtStatusRef.text = "Nao achou valor (R$), km e min juntos na imagem."
-                        txtLeitura.text = "Texto da foto: ${textoExtraido.replace("\n", " | ").take(180)}"
-                    }
-                }
-                .addOnFailureListener { erro: Exception ->
-                    txtStatusRef.text = "Erro ao ler imagem: ${erro.localizedMessage ?: "falha OCR"}"
-                }
-        } catch (e: Exception) {
-            txtStatusRef.text = "Erro ao abrir imagem: ${e.localizedMessage ?: "falha"}"
-        }
     }
 
     private fun extrairDadosOferta(texto: String): Triple<Double, Double, Double>? {
@@ -420,19 +374,6 @@ class MainActivity : AppCompatActivity() {
 
         box.addView(lbl("Simular / Testar Oferta", 18f, true))
 
-        val btnImagem = Button(this).apply {
-            text = "TESTAR COM IMAGEM (PRINT)"
-            setBackgroundColor(Color.parseColor("#00838F"))
-            setTextColor(Color.WHITE)
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
-                setMargins(0, 4, 0, 12)
-            }
-            setOnClickListener {
-                seletorImagem.launch("image/*")
-            }
-        }
-        box.addView(btnImagem)
-
         box.addView(lbl("Valor da corrida (R$)"))
         val edtValor = num("Ex: 14.50")
         box.addView(edtValor)
@@ -497,7 +438,7 @@ class MainActivity : AppCompatActivity() {
         edtKmRef = edtKm
         edtMinRef = edtMin
 
-                fun salvarMinimos(): Triple<Double, Double, Double> {
+        fun salvarMinimos(): Triple<Double, Double, Double> {
             val mk = parseDoubleSeguro(edtMinKm.text.toString(), OfertaAccessibilityService.getMinKm(this))
             val mh = parseDoubleSeguro(edtMinHora.text.toString(), OfertaAccessibilityService.getMinHora(this))
             val mm = parseDoubleSeguro(edtMinMin.text.toString(), OfertaAccessibilityService.getMinMinuto(this))
