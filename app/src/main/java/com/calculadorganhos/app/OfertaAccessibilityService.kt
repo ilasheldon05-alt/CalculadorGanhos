@@ -47,10 +47,154 @@ class OfertaAccessibilityService : AccessibilityService() {
         @Volatile
         var ultimaLeitura: String = "Aguardando oferta na tela (Uber / 99 / 99Food)..."
 
-        fun getMinKm(context: Context): Double =
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getString(KEY_MIN_KM, null)?.replace(",", ".")?.toDoubleOrNull() ?: DEFAULT_MIN_KM
+        private fun lerMinimo(context: Context, chave: String, padrao: Double): Double {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val bruto = prefs.getString(chave, null) ?: return padrao
+            val normalizado = bruto.trim().replace(",", ".")
+            return normalizado.toDoubleOrNull() ?: padrao
+        }
 
-        fun getMinHora(context: Context): Double =
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getString(KEY_MIN_HORA, null
+        fun getMinKm(context: Context): Double {
+            return lerMinimo(context, KEY_MIN_KM, DEFAULT_MIN_KM)
+        }
+
+        fun getMinHora(context: Context): Double {
+            return lerMinimo(context, KEY_MIN_HORA, DEFAULT_MIN_HORA)
+        }
+
+        fun getMinMinuto(context: Context): Double {
+            return lerMinimo(context, KEY_MIN_MINUTO, DEFAULT_MIN_MINUTO)
+        }
+    }
+
+    private var ultimoTempoLeituraMs: Long = 0L
+    private var ultimoResumoProcessado: String = ""
+    private var windowManager: WindowManager? = null
+    private var bolinhaView: TextView? = null
+    private var cardExpandidoView: LinearLayout? = null
+    private var txtCardTitulo: TextView? = null
+    private var txtCardDetalhes: TextView? = null
+    private var txtCardMetas: TextView? = null
+    private var expandido = false
+    private var ultimoTextoResumo = "Nenhuma oferta calculada ainda.\nAguardando chamada na tela..."
+    private var ultimaAprovada: Boolean? = null
+    private var ultimoPorKm: Double = 0.0
+    private val handler = Handler(Looper.getMainLooper())
+
+    private fun isPacoteAlvo(pkg: String): Boolean {
+        if (pkg.isBlank() || pkg == packageName) return false
+        if (pkg.equals("com.whatsapp", ignoreCase = true)) return false
+        if (pkg.equals("com.android.systemui", ignoreCase = true)) return false
+        if (PACOTES_PERMITIDOS.any { pkg.equals(it, ignoreCase = true) }) return true
+        return pkg.contains("uber", ignoreCase = true) ||
+            pkg.contains("99", ignoreCase = true) ||
+            pkg.contains("99food", ignoreCase = true) ||
+            pkg.contains("food", ignoreCase = true) ||
+            pkg.contains("didi", ignoreCase = true)
+    }
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        garantirBolinhaNaTela()
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        val evento = event ?: return
+        val pkg = evento.packageName?.toString() ?: ""
+        if (pkg == packageName) return
+
+        garantirBolinhaNaTela()
+
+        if (!isPacoteAlvo(pkg)) return
+
+        val agora = System.currentTimeMillis()
+        if (agora - ultimoTempoLeituraMs < INTERVALO_LEITURA_MS) return
+
+        val textos = mutableListOf<String>()
+
+        try {
+            rootInActiveWindow?.let { root ->
+                if (isPacoteAlvo(root.packageName?.toString() ?: "")) {
+                    coletarTextos(root, textos)
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        try {
+            evento.source?.let { src ->
+                if (isPacoteAlvo(src.packageName?.toString() ?: "")) {
+                    coletarTextos(src, textos)
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                windows?.forEach { win ->
+                    try {
+                        val rootWin = win.root
+                        val winPkg = rootWin?.packageName?.toString() ?: ""
+                        if (isPacoteAlvo(winPkg)) {
+                            rootWin?.let { coletarTextos(it, textos) }
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        if (textos.isEmpty()) return
+
+        ultimoTempoLeituraMs = agora
+        val textoTela = textos.distinct().joinToString(" | ")
+        val resultado = avaliarOferta(textoTela)
+
+        if (resultado != null) {
+            ultimaLeitura = "[$pkg]${resultado.resumo}"
+            if (resultado.resumo != ultimoResumoProcessado) {
+                ultimoResumoProcessado = resultado.resumo
+                ultimoTextoResumo = resultado.resumo
+                ultimaAprovada = resultado.aprovada
+                ultimoPorKm = resultado.porKm
+                atualizarVisualBolinha()
+            }
+        } else if (
+            textoTela.contains("R$", ignoreCase = true) &&
+            (textoTela.contains("km", ignoreCase = true) || textoTela.contains("min", ignoreCase = true))
+        ) {
+            ultimaLeitura = "[$pkg] Lido parcial:${textoTela.take(180)}"
+        }
+    }
+
+    private fun coletarTextos(node: AccessibilityNodeInfo?, destino: MutableList<String>) {
+        if (node == null) return
+        try {
+            val texto = node.text?.toString()?.trim()
+            if (!texto.isNullOrEmpty()) destino.add(texto)
+            val desc = node.contentDescription?.toString()?.trim()
+            if (!desc.isNullOrEmpty() && desc != texto) destino.add(desc)
+            for (i in 0 until node.childCount) {
+                coletarTextos(node.getChild(i), destino)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private data class Avaliacao(
+        val resumo: String,
+        val aprovada: Boolean,
+        val porKm: Double
+    )
+
+    private fun avaliarOferta(textoTela: String): Avaliacao? {
+        val valorMatch = Regex("""R\$\s*(\d+(?:[.,]\d{1,2})?)""", RegexOption.IGNORE_CASE).find(textoTela)
+        val valor = valorMatch?.groupValues?.getOrNull(1)?.replace(",", ".")?.toDoubleOrNull() ?: return null
+
+        val kmMatch = Regex("""(\d+(?:[.,]\d{1,2})?)\s*km""", RegexOption.IGNORE_CASE).find(textoTela)
+        val mMatch = Regex("""(\d+(?:[.,]\d{1,2})?)\s*m(?:\s|$)""", RegexOption.IGNORE_CASE).find(textoTela)
+        val km = when {
+            kmMatch != null -> kmMatch.groupValues[1].replace(",", ".").toDoubleOrNull()
+            mMatch != null -> (mMatch.group
