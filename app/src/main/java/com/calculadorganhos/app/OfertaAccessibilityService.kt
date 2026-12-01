@@ -31,7 +31,7 @@ class OfertaAccessibilityService : AccessibilityService() {
         private const val DEFAULT_MIN_KM = 1.50
         private const val DEFAULT_MIN_HORA = 26.00
         private const val DEFAULT_MIN_MINUTO = 0.40
-        private const val INTERVALO_LEITURA_MS = 400L
+        private const val INTERVALO_LEITURA_MS = 450L
 
         private val PACOTES_IGNORADOS = setOf(
             "com.android.systemui",
@@ -146,4 +146,6 @@ class OfertaAccessibilityService : AccessibilityService() {
                         val rootWin = win.root
                         val winPkg = rootWin?.packageName?.toString() ?: ""
                         if (!isPacoteIgnorado(winPkg)) {
-                            rootWin
+                            rootWin?.let { coletarTextos(it, textos) }
+                        }
+                        
