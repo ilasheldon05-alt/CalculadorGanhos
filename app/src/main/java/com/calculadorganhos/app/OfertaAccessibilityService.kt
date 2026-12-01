@@ -93,6 +93,20 @@ class OfertaAccessibilityService : AccessibilityService() {
             pkg.contains("didi", ignoreCase = true)
     }
 
+    private fun coletarTextos(node: AccessibilityNodeInfo?, destino: MutableList<String>) {
+        if (node == null) return
+        try {
+            val texto = node.text?.toString()?.trim()
+            if (!texto.isNullOrEmpty()) destino.add(texto)
+            val desc = node.contentDescription?.toString()?.trim()
+            if (!desc.isNullOrEmpty() && desc != texto) destino.add(desc)
+            for (i in 0 until node.childCount) {
+                coletarTextos(node.getChild(i), destino)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         garantirBolinhaNaTela()
@@ -139,4 +153,137 @@ class OfertaAccessibilityService : AccessibilityService() {
                         if (isPacoteAlvo(winPkg)) {
                             rootWin?.let { coletarTextos(it, textos) }
                         }
-                    
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        if (textos.isEmpty()) return
+
+        ultimoTempoLeituraMs = agora
+        val textoTela = textos.distinct().joinToString(" | ")
+        val resultado = avaliarOferta(textoTela)
+
+        if (resultado != null) {
+            ultimaLeitura = "[$pkg]${resultado.resumo}"
+            if (resultado.resumo != ultimoResumoProcessado) {
+                ultimoResumoProcessado = resultado.resumo
+                ultimoTextoResumo = resultado.resumo
+                ultimaAprovada = resultado.aprovada
+                ultimoPorKm = resultado.porKm
+                atualizarVisualBolinha()
+            }
+        } else if (
+            textoTela.contains("R$", ignoreCase = true) &&
+            (textoTela.contains("km", ignoreCase = true) || textoTela.contains("min", ignoreCase = true))
+        ) {
+            ultimaLeitura = "[$pkg] Lido parcial:${textoTela.take(180)}"
+        }
+    }
+
+    private data class Avaliacao(
+        val resumo: String,
+        val aprovada: Boolean,
+        val porKm: Double
+    )
+
+    private fun avaliarOferta(textoTela: String): Avaliacao? {
+        val valorMatch = Regex("""R\$\s*(\d+(?:[.,]\d{1,2})?)""", RegexOption.IGNORE_CASE).find(textoTela)
+        val valor = valorMatch?.groupValues?.getOrNull(1)?.replace(",", ".")?.toDoubleOrNull() ?: return null
+
+        val kmMatch = Regex("""(\d+(?:[.,]\d{1,2})?)\s*km""", RegexOption.IGNORE_CASE).find(textoTela)
+        val mMatch = Regex("""(\d+(?:[.,]\d{1,2})?)\s*m(?:\s|$)""", RegexOption.IGNORE_CASE).find(textoTela)
+        val km = when {
+            kmMatch != null -> kmMatch.groupValues.getOrNull(1)?.replace(",", ".")?.toDoubleOrNull()
+            mMatch != null -> (mMatch.groupValues.getOrNull(1)?.replace(",", ".")?.toDoubleOrNull() ?: 0.0) / 1000.0
+            else -> null
+        } ?: return null
+
+        val hmMatch = Regex("""(\d+)\s*h\s*(\d+)\s*m(?:in)?""", RegexOption.IGNORE_CASE).find(textoTela)
+        val minMatch = Regex("""(\d+(?:[.,]\d{1,2})?)\s*(?:min|mins|minutos?)""", RegexOption.IGNORE_CASE).find(textoTela)
+        val minutos = when {
+            hmMatch != null -> {
+                val h = hmMatch.groupValues.getOrNull(1)?.toDoubleOrNull() ?: 0.0
+                val m = hmMatch.groupValues.getOrNull(2)?.toDoubleOrNull() ?: 0.0
+                (h * 60.0) + m
+            }
+            minMatch != null -> minMatch.groupValues.getOrNull(1)?.replace(",", ".")?.toDoubleOrNull()
+            else -> null
+        } ?: return null
+
+        if (valor <= 0.0 || km <= 0.0 || minutos <= 0.0) return null
+
+        val ctx: Context = this@OfertaAccessibilityService
+        val minKm = getMinKm(ctx)
+        val minHora = getMinHora(ctx)
+        val minMinuto = getMinMinuto(ctx)
+
+        val porKm = valor / km
+        val porMin = valor / minutos
+        val porHora = porMin * 60.0
+
+        val aprovada = porKm >= minKm && porHora >= minHora && porMin >= minMinuto
+        val status = if (aprovada) "OFERTA BOA" else "ABAIXO DO MINIMO"
+
+        val resumo = String.format(
+            Locale.US,
+            "[%s] R$\%.2f \vert{} \%.1f km \vert{} \%.0f min\nR$ %.2f/km · R$ %.2f/h · R$ %.2f/min",
+            status, valor, km, minutos, porKm, porHora, porMin
+        )
+        return Avaliacao(resumo, aprovada, porKm)
+    }
+
+    private fun criarFundoBolinha(corHex: Int): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(corHex)
+            setStroke(5, Color.WHITE)
+        }
+    }
+
+    private fun criarFundoCard(corHex: Int): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 28f
+            setColor(corHex)
+            setStroke(3, Color.parseColor("#66FFFFFF"))
+        }
+    }
+
+    private fun resetarLeituraBolinha() {
+        ultimoResumoProcessado = ""
+        ultimoTextoResumo = "Nenhuma oferta calculada ainda.\nAguardando chamada na tela..."
+        ultimaAprovada = null
+        ultimoPorKm = 0.0
+        ultimaLeitura = "Aguardando oferta na tela (Uber / 99 / 99Food)..."
+        atualizarVisualBolinha()
+    }
+
+    private fun atualizarVisualBolinha() {
+        handler.post {
+            try {
+                val cor = when (ultimaAprovada) {
+                    true -> Color.parseColor("#F21B5E20")
+                    false -> Color.parseColor("#F2B71C1C")
+                    null -> Color.parseColor("#F2263238")
+                }
+                bolinhaView?.background = criarFundoBolinha(cor)
+                bolinhaView?.text = if (ultimaAprovada == null) {
+                    "CG"
+                } else {
+                    String.format(Locale.US, "%.2f", ultimoPorKm)
+                }
+
+                if (expandido) {
+                    mostrarCardExpandido()
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun garantirBolinhaNaTela() {
+        val ctx: Context = this@OfertaAccessibilityService
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDraw
