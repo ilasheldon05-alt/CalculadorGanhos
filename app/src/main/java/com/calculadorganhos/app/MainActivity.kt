@@ -26,9 +26,16 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
+
+    companion object {
+        private const val KEY_HISTORICO = "historico_corridas"
+        private const val MAX_HISTORICO = 50
+    }
 
     private lateinit var txtLeitura: TextView
     private lateinit var btnAcessibilidade: Button
@@ -40,7 +47,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var edtValorRef: EditText
     private lateinit var edtKmRef: EditText
     private lateinit var edtMinRef: EditText
+    private lateinit var txtHistoricoRef: TextView
 
+    private var ultimaLeituraObservada: String = ""
     private val handler = Handler(Looper.getMainLooper())
 
     private val seletorImagem = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -50,8 +59,13 @@ class MainActivity : AppCompatActivity() {
 
     private val atualizadorLeitura = object : Runnable {
         override fun run() {
+            val leituraAtual = OfertaAccessibilityService.ultimaLeitura
             if (::txtLeitura.isInitialized) {
-                txtLeitura.text = OfertaAccessibilityService.ultimaLeitura
+                txtLeitura.text = leituraAtual
+            }
+            if (leituraAtual != ultimaLeituraObservada) {
+                ultimaLeituraObservada = leituraAtual
+                registrarLeituraAcessibilidadeSeValida(leituraAtual)
             }
             atualizarEstadoPermissoes()
             handler.postDelayed(this, 1000L)
@@ -104,11 +118,73 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun carregarHistorico(): MutableList<String> {
+        val prefs = getSharedPreferences(OfertaAccessibilityService.PREFS_NAME, Context.MODE_PRIVATE)
+        val bruto = prefs.getString(KEY_HISTORICO, "") ?: ""
+        if (bruto.isBlank()) return mutableListOf()
+        return bruto.split("\n---\n").filter { it.isNotBlank() }.toMutableList()
+    }
+
+    private fun salvarHistoricoLista(lista: List<String>) {
+        val prefs = getSharedPreferences(OfertaAccessibilityService.PREFS_NAME, Context.MODE_PRIVATE)
+        val limitada = lista.take(MAX_HISTORICO)
+        prefs.edit().putString(KEY_HISTORICO, limitada.joinToString("\n---\n")).apply()
+        atualizarVisualHistorico(limitada)
+    }
+
+    private fun atualizarVisualHistorico(lista: List<String> = carregarHistorico()) {
+        if (!::txtHistoricoRef.isInitialized) return
+        if (lista.isEmpty()) {
+            txtHistoricoRef.text = "Nenhuma corrida salva no histórico."
+        } else {
+            txtHistoricoRef.text = lista.joinToString("\n\n")
+        }
+    }
+
+    private fun adicionarAoHistorico(origem: String, v: Double, k: Double, m: Double, aprovada: Boolean) {
+        if (v <= 0.0 || k <= 0.0 || m <= 0.0) return
+        val pKm = v / k
+        val pMin = v / m
+        val pHora = pMin * 60.0
+        val status = if (aprovada) "OFERTA BOA" else "ABAIXO DO MINIMO"
+        val horaAtual = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+
+        val entrada = String.format(
+            Locale.US,
+            "[%s] %s (%s)\nR$ %.2f · %.1f km · %.0f min | R$ %.2f/km · R$ %.2f/h",
+            horaAtual, status, origem, v, k, m, pKm, pHora
+        )
+
+        val lista = carregarHistorico()
+        val assinaturaAtual = entrada.substringAfter("] ").substringBefore("\n") + "|" + entrada.substringAfter("\n")
+        val assinaturaTopo = lista.firstOrNull()?.let { topo ->
+            topo.substringAfter("] ").substringBefore("\n") + "|" + topo.substringAfter("\n")
+        }
+
+        if (assinaturaAtual == assinaturaTopo) return
+
+        lista.add(0, entrada)
+        salvarHistoricoLista(lista)
+    }
+
+    private fun limparHistorico() {
+        salvarHistoricoLista(emptyList())
+        Toast.makeText(this, "Histórico apagado!", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun registrarLeituraAcessibilidadeSeValida(leitura: String) {
+        if (!leitura.contains("R$")) return
+        val dados = extrairDadosOferta(leitura) ?: return
+        val (valor, km, minutos) = dados
+        val aprovada = isOfertaAprovada(valor, km, minutos)
+        adicionarAoHistorico("AUTO", valor, km, minutos, aprovada)
+    }
+
     private fun processarImagemOferta(uri: Uri) {
         try {
             val imagem = InputImage.fromFilePath(this, uri)
             val reconhecedor = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-            txtStatusRef.text = "A ler texto da imagem..."
+            txtStatusRef.text = "Lendo texto da imagem..."
 
             reconhecedor.process(imagem)
                 .addOnSuccessListener { visaoTexto: Text ->
@@ -127,7 +203,7 @@ class MainActivity : AppCompatActivity() {
                         OfertaAccessibilityService.ultimaLeitura =
                             "[IMAGEM] R$ %.2f | %.1f km | %.0f min".format(Locale.US, valor, km, minutos)
                         txtLeitura.text = OfertaAccessibilityService.ultimaLeitura
-                        calcularOferta(valor, km, minutos)
+                        calcularOferta(valor, km, minutos, salvarNoHistorico = true, origem = "PRINT")
                     } else {
                         txtStatusRef.text = "Nao achou valor (R$), km e min juntos na imagem."
                         txtLeitura.text = "Texto da foto: ${textoExtraido.replace("\n", " | ").take(180)}"
@@ -169,7 +245,23 @@ class MainActivity : AppCompatActivity() {
         return Triple(valor, km, minutos)
     }
 
-    private fun calcularOferta(v: Double, k: Double, m: Double) {
+    private fun isOfertaAprovada(v: Double, k: Double, m: Double): Boolean {
+        val minKm = OfertaAccessibilityService.getMinKm(this)
+        val minHora = OfertaAccessibilityService.getMinHora(this)
+        val minMinuto = OfertaAccessibilityService.getMinMinuto(this)
+        val pKm = v / k
+        val pMin = v / m
+        val pHora = pMin * 60.0
+        return pKm >= minKm && pHora >= minHora && pMin >= minMinuto
+    }
+
+    private fun calcularOferta(
+        v: Double,
+        k: Double,
+        m: Double,
+        salvarNoHistorico: Boolean = false,
+        origem: String = "MANUAL"
+    ) {
         val minKm = OfertaAccessibilityService.getMinKm(this)
         val minHora = OfertaAccessibilityService.getMinHora(this)
         val minMinuto = OfertaAccessibilityService.getMinMinuto(this)
@@ -191,6 +283,7 @@ class MainActivity : AppCompatActivity() {
         val okKm = pKm >= minKm
         val okHora = pHora >= minHora
         val okMin = pMin >= minMinuto
+        val aprovada = okKm && okHora && okMin
 
         cKmRef.text = String.format(Locale.US, "KM: R$ %.2f (min %.2f)", pKm, minKm)
         cHoraRef.text = String.format(Locale.US, "Hora: R$ %.2f (min %.2f)", pHora, minHora)
@@ -200,7 +293,11 @@ class MainActivity : AppCompatActivity() {
         cHoraRef.setTextColor(if (okHora) Color.parseColor("#A5D6A7") else Color.parseColor("#FF8A80"))
         cMinRef.setTextColor(if (okMin) Color.parseColor("#A5D6A7") else Color.parseColor("#FF8A80"))
 
-        txtStatusRef.text = if (okKm && okHora && okMin) "OFERTA BOA" else "ABAIXO DO MINIMO"
+        txtStatusRef.text = if (aprovada) "OFERTA BOA" else "ABAIXO DO MINIMO"
+
+        if (salvarNoHistorico) {
+            adicionarAoHistorico(origem, v, k, m, aprovada)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -309,87 +406,5 @@ class MainActivity : AppCompatActivity() {
         box.addView(edtMinHora)
 
         box.addView(lbl("Minimo por Minuto (R$)"))
-        val edtMinMin = num("Ex: 0.40", OfertaAccessibilityService.getMinMinuto(this).toString())
-        box.addView(edtMinMin)
-
-        val btnSalvarMin = Button(this).apply {
-            text = "SALVAR MINIMOS"
-            setBackgroundColor(Color.parseColor("#EF6C00"))
-            setTextColor(Color.WHITE)
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
-                setMargins(0, 12, 0, 18)
-            }
-        }
-        box.addView(btnSalvarMin)
-
-        box.addView(lbl("Simular / Testar Oferta", 18f, true))
-
-        val btnImagem = Button(this).apply {
-            text = "TESTAR COM IMAGEM (PRINT)"
-            setBackgroundColor(Color.parseColor("#00838F"))
-            setTextColor(Color.WHITE)
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
-                setMargins(0, 4, 0, 12)
-            }
-            setOnClickListener {
-                seletorImagem.launch("image/*")
-            }
-        }
-        box.addView(btnImagem)
-
-        box.addView(lbl("Valor da corrida (R$)"))
-        val edtValor = num("Ex: 14.50")
-        box.addView(edtValor)
-
-        box.addView(lbl("Distancia (km)"))
-        val edtKm = num("Ex: 6.2")
-        box.addView(edtKm)
-
-        box.addView(lbl("Tempo (min)"))
-        val edtMin = num("Ex: 22")
-        box.addView(edtMin)
-
-        val btnCalc = Button(this).apply {
-            text = "CALCULAR"
-            setBackgroundColor(Color.parseColor("#2E7D32"))
-            setTextColor(Color.WHITE)
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
-                setMargins(0, 12, 0, 12)
-            }
-        }
-        box.addView(btnCalc)
-
-        val txtStatus = lbl("Preencha valor, km e minutos.", 16f, true)
-        box.addView(txtStatus)
-
-        val cKm = card()
-        val cHora = card()
-        val cMin = card()
-        box.addView(cKm)
-        box.addView(cHora)
-        box.addView(cMin)
-
-        txtStatusRef = txtStatus
-        cKmRef = cKm
-        cHoraRef = cHora
-        cMinRef = cMin
-        edtValorRef = edtValor
-        edtKmRef = edtKm
-        edtMinRef = edtMin
-
-        fun salvarMinimos(): Triple<Double, Double, Double> {
-            val mk = parseDoubleSeguro(edtMinKm.text.toString(), OfertaAccessibilityService.getMinKm(this))
-            val mh = parseDoubleSeguro(edtMinHora.text.toString(), OfertaAccessibilityService.getMinHora(this))
-            val mm = parseDoubleSeguro(edtMinMin.text.toString(), OfertaAccessibilityService.getMinMinuto(this))
-
-            prefs.edit()
-                .putString(OfertaAccessibilityService.KEY_MIN_KM, mk.toString())
-                .putString(OfertaAccessibilityService.KEY_MIN_HORA, mh.toString())
-                .putString(OfertaAccessibilityService.KEY_MIN_MINUTO, mm.toString())
-                .apply()
-
-            return Triple(mk, mh, mm)
-        }
-
-        fun calc() {
-            salvarMinimos()
+        val edtMinMin = num("Ex: 0.40", OfertaAccessibilityService.getMinMinuto(this).toString
+                            
