@@ -48,4 +48,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        fun criarCampoNumero
+        fun criarCampoNumero(dica: String): EditText {
+            return EditText(this).apply {
+                hint = dica
+                setHintTextColor(Color.GRAY)
+                setTextColor
