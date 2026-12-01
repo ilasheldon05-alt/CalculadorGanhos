@@ -31,17 +31,18 @@ class OfertaAccessibilityService : AccessibilityService() {
         private const val DEFAULT_MIN_KM = 1.50
         private const val DEFAULT_MIN_HORA = 26.00
         private const val DEFAULT_MIN_MINUTO = 0.40
-        private const val INTERVALO_LEITURA_MS = 600L
+        private const val INTERVALO_LEITURA_MS = 400L
 
-        private val PACOTES_PERMITIDOS = setOf(
-            "com.ubercab.driver",
-            "com.sdu.didi.psnger",
-            "com.didi.global.passtravel",
-            "com.xiaojukeji.didi.global.customer",
-            "com.didi.driver.brazil",
-            "com.didi.driver",
-            "br.com.99app",
-            "com.99taxi.driver"
+        private val PACOTES_IGNORADOS = setOf(
+            "com.android.systemui",
+            "com.android.launcher",
+            "com.android.launcher3",
+            "com.sec.android.app.launcher",
+            "com.miui.home",
+            "com.whatsapp",
+            "com.whatsapp.w4b",
+            "com.google.android.inputmethod.latin",
+            "com.samsung.android.honeyboard"
         )
 
         @Volatile
@@ -81,16 +82,9 @@ class OfertaAccessibilityService : AccessibilityService() {
     private var ultimoPorKm: Double = 0.0
     private val handler = Handler(Looper.getMainLooper())
 
-    private fun isPacoteAlvo(pkg: String): Boolean {
-        if (pkg.isBlank() || pkg == packageName) return false
-        if (pkg.equals("com.whatsapp", ignoreCase = true)) return false
-        if (pkg.equals("com.android.systemui", ignoreCase = true)) return false
-        if (PACOTES_PERMITIDOS.any { pkg.equals(it, ignoreCase = true) }) return true
-        return pkg.contains("uber", ignoreCase = true) ||
-            pkg.contains("99", ignoreCase = true) ||
-            pkg.contains("99food", ignoreCase = true) ||
-            pkg.contains("food", ignoreCase = true) ||
-            pkg.contains("didi", ignoreCase = true)
+    private fun isPacoteIgnorado(pkg: String): Boolean {
+        if (pkg.isBlank() || pkg == packageName) return true
+        return PACOTES_IGNORADOS.any { pkg.equals(it, ignoreCase = true) }
     }
 
     private fun coletarTextos(node: AccessibilityNodeInfo?, destino: MutableList<String>) {
@@ -115,11 +109,10 @@ class OfertaAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val evento = event ?: return
         val pkg = evento.packageName?.toString() ?: ""
-        if (pkg == packageName) return
 
         garantirBolinhaNaTela()
 
-        if (!isPacoteAlvo(pkg)) return
+        if (isPacoteIgnorado(pkg)) return
 
         val agora = System.currentTimeMillis()
         if (agora - ultimoTempoLeituraMs < INTERVALO_LEITURA_MS) return
@@ -128,7 +121,8 @@ class OfertaAccessibilityService : AccessibilityService() {
 
         try {
             rootInActiveWindow?.let { root ->
-                if (isPacoteAlvo(root.packageName?.toString() ?: "")) {
+                val rootPkg = root.packageName?.toString() ?: ""
+                if (!isPacoteIgnorado(rootPkg)) {
                     coletarTextos(root, textos)
                 }
             }
@@ -137,7 +131,8 @@ class OfertaAccessibilityService : AccessibilityService() {
 
         try {
             evento.source?.let { src ->
-                if (isPacoteAlvo(src.packageName?.toString() ?: "")) {
+                val srcPkg = src.packageName?.toString() ?: ""
+                if (!isPacoteIgnorado(srcPkg)) {
                     coletarTextos(src, textos)
                 }
             }
@@ -150,7 +145,7 @@ class OfertaAccessibilityService : AccessibilityService() {
                     try {
                         val rootWin = win.root
                         val winPkg = rootWin?.packageName?.toString() ?: ""
-                        if (isPacoteAlvo(winPkg)) {
+                        if (!isPacoteIgnorado(winPkg)) {
                             rootWin?.let { coletarTextos(it, textos) }
                         }
                     } catch (_: Exception) {
@@ -176,10 +171,18 @@ class OfertaAccessibilityService : AccessibilityService() {
                 atualizarVisualBolinha()
             }
         } else if (
-            textoTela.contains("R$", ignoreCase = true) &&
-            (textoTela.contains("km", ignoreCase = true) || textoTela.contains("min", ignoreCase = true))
+            textoTela.contains("R$", ignoreCase = true) ||
+            textoTela.contains("km", ignoreCase = true) ||
+            textoTela.contains("min", ignoreCase = true)
         ) {
-            ultimaLeitura = "[$pkg] Lido parcial: ${textoTela.take(180)}"
+            val trecho = textoTela.take(160)
+            ultimaLeitura = "[$pkg] Lido: $trecho"
+            if (ultimoResumoProcessado.isEmpty()) {
+                ultimoTextoResumo = "Lendo tela ($pkg)...\n$trecho"
+                if (expandido) {
+                    atualizarVisualBolinha()
+                }
+            }
         }
     }
 
@@ -194,7 +197,7 @@ class OfertaAccessibilityService : AccessibilityService() {
         val valor = valorMatch?.groupValues?.getOrNull(1)?.replace(",", ".")?.toDoubleOrNull() ?: return null
 
         val kmMatch = Regex("""(\d+(?:[.,]\d{1,2})?)\s*km""", RegexOption.IGNORE_CASE).find(textoTela)
-        val mMatch = Regex("""(\d+(?:[.,]\d{1,2})?)\s*m(?:\s|$)""", RegexOption.IGNORE_CASE).find(textoTela)
+        val mMatch = Regex("""(\d+(?:[.,]\d{1,2})?)\s*m(?:\s|$|•|\|)""", RegexOption.IGNORE_CASE).find(textoTela)
         val km = when {
             kmMatch != null -> kmMatch.groupValues.getOrNull(1)?.replace(",", ".")?.toDoubleOrNull()
             mMatch != null -> (mMatch.groupValues.getOrNull(1)?.replace(",", ".")?.toDoubleOrNull() ?: 0.0) / 1000.0
