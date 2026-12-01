@@ -30,10 +30,10 @@ class OfertaAccessibilityService : AccessibilityService() {
         private const val DEFAULT_MIN_KM = 1.50
         private const val DEFAULT_MIN_HORA = 26.00
         private const val DEFAULT_MIN_MINUTO = 0.40
-        private const val INTERVALO_LEITURA_MS = 1000L
+        private const val INTERVALO_LEITURA_MS = 600L
 
         @Volatile
-        var ultimaLeitura: String = "Aguardando oferta na tela (Uber / 99Food)..."
+        var ultimaLeitura: String = "Aguardando oferta na tela..."
 
         fun getMinKm(context: Context): Double =
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -61,15 +61,6 @@ class OfertaAccessibilityService : AccessibilityService() {
     private var ultimoPorKm: Double = 0.0
     private val handler = Handler(Looper.getMainLooper())
 
-    private fun isAppAlvo(pkg: String): Boolean {
-        if (pkg.isEmpty() || pkg == packageName) return false
-        val p = pkg.lowercase(Locale.ROOT)
-        return p.contains("ubercab") ||
-            p.contains("uber") ||
-            p.contains("99") ||
-            p.contains("didi")
-    }
-
     override fun onServiceConnected() {
         super.onServiceConnected()
         garantirBolinhaNaTela()
@@ -78,9 +69,7 @@ class OfertaAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val evento = event ?: return
         val pkg = evento.packageName?.toString() ?: ""
-
-        // Só atua quando o app ativo for Uber ou 99/99Food
-        if (!isAppAlvo(pkg)) return
+        if (pkg == packageName) return
 
         garantirBolinhaNaTela()
 
@@ -88,10 +77,29 @@ class OfertaAccessibilityService : AccessibilityService() {
         if (agora - ultimoTempoLeituraMs < INTERVALO_LEITURA_MS) return
 
         val textos = mutableListOf<String>()
-        rootInActiveWindow?.let { coletarTextos(it, textos) }
-        if (textos.isEmpty()) {
-            evento.source?.let { coletarTextos(it, textos) }
+
+        try {
+            rootInActiveWindow?.let { coletarTextos(it, textos) }
+        } catch (_: Exception) {
         }
+
+        try {
+            evento.source?.let { coletarTextos(it, textos) }
+        } catch (_: Exception) {
+        }
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                windows?.forEach { win ->
+                    try {
+                        win.root?.let { coletarTextos(it, textos) }
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+
         if (textos.isEmpty()) return
 
         ultimoTempoLeituraMs = agora
@@ -99,7 +107,7 @@ class OfertaAccessibilityService : AccessibilityService() {
         val resultado = avaliarOferta(textoTela)
 
         if (resultado != null) {
-            ultimaLeitura = resultado.resumo
+            ultimaLeitura = "[$pkg] ${resultado.resumo}"
             if (resultado.resumo != ultimoResumoProcessado) {
                 ultimoResumoProcessado = resultado.resumo
                 ultimoTextoResumo = resultado.resumo
@@ -107,30 +115,26 @@ class OfertaAccessibilityService : AccessibilityService() {
                 ultimoPorKm = resultado.porKm
                 atualizarVisualBolinha()
             }
-        } else if (textoTela.contains("R$", ignoreCase = true) || textoTela.contains("km", ignoreCase = true)) {
-            ultimaLeitura = "[$pkg] Sem formato completo: ${textoTela.take(160)}"
+        } else if (
+            textoTela.contains("R$", ignoreCase = true) &&
+            (textoTela.contains("km", ignoreCase = true) || textoTela.contains("min", ignoreCase = true))
+        ) {
+            ultimaLeitura = "[$pkg] Lido parcial: ${textoTela.take(180)}"
         }
     }
 
     private fun coletarTextos(node: AccessibilityNodeInfo?, destino: MutableList<String>) {
         if (node == null) return
-        val texto = node.text?.toString()?.trim()
-        if (!texto.isNullOrEmpty()) destino.add(texto)
-        val desc = node.contentDescription?.toString()?.trim()
-        if (!desc.isNullOrEmpty() && desc != texto) destino.add(desc)
-        for (i in 0 until node.childCount) {
-            coletarTextos(node.getChild(i), destino)
+        try {
+            val texto = node.text?.toString()?.trim()
+            if (!texto.isNullOrEmpty()) destino.add(texto)
+            val desc = node.contentDescription?.toString()?.trim()
+            if (!desc.isNullOrEmpty() && desc != texto) destino.add(desc)
+            for (i in 0 until node.childCount) {
+                coletarTextos(node.getChild(i), destino)
+            }
+        } catch (_: Exception) {
         }
-    }
-
-    private fun parseValorBR(raw: String): Double? {
-        val limpo = raw.trim()
-        val normalizado = if (limpo.contains(",") && limpo.contains(".")) {
-            limpo.replace(".", "").replace(",", ".")
-        } else {
-            limpo.replace(",", ".")
-        }
-        return normalizado.toDoubleOrNull()
     }
 
     private data class Avaliacao(
@@ -140,32 +144,19 @@ class OfertaAccessibilityService : AccessibilityService() {
     )
 
     private fun avaliarOferta(textoTela: String): Avaliacao? {
-        val valoresEncontrados = Regex(
-            """R\$\s*(\d{1,3}(?:[.,]\d{3})*(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)""",
-            RegexOption.IGNORE_CASE
-        ).findAll(textoTela)
-            .mapNotNull { it.groupValues.getOrNull(1)?.let { v -> parseValorBR(v) } }
-            .filter { it > 0.0 }
-            .toList()
+        val valorMatch = Regex("""R\$\s*(\d+(?:[.,]\d{1,2})?)""", RegexOption.IGNORE_CASE).find(textoTela)
+        val valor = valorMatch?.groupValues?.getOrNull(1)?.replace(",", ".")?.toDoubleOrNull() ?: return null
 
-        val valor = valoresEncontrados.firstOrNull() ?: return null
-
-        val kmMatch = Regex("""(\d+(?:[.,]\d{1,2})?)\s*km\b""", RegexOption.IGNORE_CASE).find(textoTela)
-        val mDistMatch = Regex("""(\d+(?:[.,]\d{1,2})?)\s*m\b""", RegexOption.IGNORE_CASE).find(textoTela)
+        val kmMatch = Regex("""(\d+(?:[.,]\d{1,2})?)\s*km""", RegexOption.IGNORE_CASE).find(textoTela)
+        val mMatch = Regex("""(\d+(?:[.,]\d{1,2})?)\s*m(?:\s|$|\|)""", RegexOption.IGNORE_CASE).find(textoTela)
         val km = when {
             kmMatch != null -> kmMatch.groupValues[1].replace(",", ".").toDoubleOrNull()
-            mDistMatch != null -> {
-                val metros = mDistMatch.groupValues[1].replace(",", ".").toDoubleOrNull() ?: 0.0
-                if (metros >= 20.0) metros / 1000.0 else null
-            }
+            mMatch != null -> (mMatch.groupValues[1].replace(",", ".").toDoubleOrNull() ?: 0.0) / 1000.0
             else -> null
         } ?: return null
 
-        val hmMatch = Regex("""(\d+)\s*h\s*(\d+)\s*m(?:in)?\b""", RegexOption.IGNORE_CASE).find(textoTela)
-        val minMatch = Regex("""(\d+(?:[.,]\d{1,2})?)\s*(?:min|mins|minutos?)\b""", RegexOption.IGNORE_CASE).find(textoTela)
-        val hOnlyMatch = Regex("""(\d+(?:[.,]\d{1,2})?)\s*h\b""", RegexOption.IGNORE_CASE).find(textoTela)
-        val mTempoMatch = Regex("""\b(\d+)\s*m\b""", RegexOption.IGNORE_CASE).find(textoTela)
-
+        val hmMatch = Regex("""(\d+)\s*h\s*(\d+)\s*m(?:in)?""", RegexOption.IGNORE_CASE).find(textoTela)
+        val minMatch = Regex("""(\d+(?:[.,]\d{1,2})?)\s*(?:min|mins|minutos?)""", RegexOption.IGNORE_CASE).find(textoTela)
         val minutos = when {
             hmMatch != null -> {
                 val h = hmMatch.groupValues[1].toDoubleOrNull() ?: 0.0
@@ -173,8 +164,6 @@ class OfertaAccessibilityService : AccessibilityService() {
                 (h * 60.0) + m
             }
             minMatch != null -> minMatch.groupValues[1].replace(",", ".").toDoubleOrNull()
-            hOnlyMatch != null -> (hOnlyMatch.groupValues[1].replace(",", ".").toDoubleOrNull() ?: 0.0) * 60.0
-            mTempoMatch != null -> mTempoMatch.groupValues[1].toDoubleOrNull()
             else -> null
         } ?: return null
 
