@@ -38,16 +38,17 @@ class OfertaAccessibilityService : AccessibilityService() {
         private const val DEFAULT_MIN_MINUTO = 0.40
         private const val CICLO_ATIVO_MS = 1100L
 
-        private val PACOTES_IGNORADOS = setOf(
-            "com.android.systemui",
-            "com.android.launcher",
-            "com.android.launcher3",
-            "com.sec.android.app.launcher",
-            "com.miui.home",
-            "com.whatsapp",
-            "com.whatsapp.w4b",
-            "com.google.android.inputmethod.latin",
-            "com.samsung.android.honeyboard"
+        private val PACOTES_ALVO = setOf(
+            "com.ubercab.driver",
+            "com.sdu.didi.psnger",
+            "com.didi.global.passenger",
+            "com.didi.driver",
+            "com.taxis99",
+            "com.taxis99.driver",
+            "com.nine9.food",
+            "com.didi.food.driver",
+            "com.rappi.peoples",
+            "com.grabi.rappi"
         )
 
         @Volatile
@@ -98,9 +99,15 @@ class OfertaAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun isPacoteIgnorado(pkg: String): Boolean {
-        if (pkg.isBlank() || pkg == packageName) return true
-        return PACOTES_IGNORADOS.any { pkg.equals(it, ignoreCase = true) }
+    private fun isPacoteEntregaPermitido(pkg: String): Boolean {
+        if (pkg.isBlank() || pkg == packageName) return false
+        val lower = pkg.lowercase(Locale.ROOT)
+        if (PACOTES_ALVO.any { lower == it || lower.startsWith("$it.") }) return true
+        return lower.contains("uber") ||
+            lower.contains("99") ||
+            lower.contains("didi") ||
+            lower.contains("rappi") ||
+            lower.contains("ifood")
     }
 
     private fun coletarTextos(node: AccessibilityNodeInfo?, destino: MutableList<String>) {
@@ -152,7 +159,9 @@ class OfertaAccessibilityService : AccessibilityService() {
                     try {
                         win.root?.let { rootWin ->
                             val p = rootWin.packageName?.toString() ?: ""
-                            if (p.isNotBlank() && p != packageName) pkgDetectado = p
+                            if (p.isNotBlank() && p != packageName && isPacoteEntregaPermitido(p)) {
+                                pkgDetectado = p
+                            }
                             coletarTextos(rootWin, textos)
                         }
                     } catch (_: Exception) {
@@ -162,7 +171,9 @@ class OfertaAccessibilityService : AccessibilityService() {
         } catch (_: Exception) {
         }
 
-        if (isPacoteIgnorado(pkgDetectado)) return
+        if (!isPacoteEntregaPermitido(pkgDetectado)) {
+            return
+        }
 
         val textoTela = textos.distinct().joinToString(" | ")
         val resultado = avaliarOferta(textoTela)
@@ -213,7 +224,7 @@ class OfertaAccessibilityService : AccessibilityService() {
                                         val amostra = textoOcr.take(150).ifBlank { "(tela sem texto lido)" }
                                         ultimaLeitura = "[$pkg] OCR ativo: $amostra"
                                         if (ultimaAprovada == null) {
-                                            ultimoTextoResumo = "Lendo tela ($pkg)...\n$amostra"
+                                            ultimoTextoResumo = "Lendo app de entrega ($pkg)...\n$amostra"
                                             if (expandido) {
                                                 handler.post { mostrarCardExpandido() }
                                             }
@@ -276,21 +287,12 @@ class OfertaAccessibilityService : AccessibilityService() {
             .replace("RS ", "R$ ")
             .replace("rs ", "R$ ")
 
-        val valorComSimbolo = Regex("""R\$\s*(\d+(?:[.,]\d{1,2})?)""", RegexOption.IGNORE_CASE)
+        // Exige R$ para evitar calcular valores soltos fora de ofertas reais
+        val valor = Regex("""R\$\s*(\d+(?:[.,]\d{1,2})?)""", RegexOption.IGNORE_CASE)
             .findAll(texto)
             .mapNotNull { it.groupValues.getOrNull(1)?.replace(",", ".")?.toDoubleOrNull() }
             .filter { it in 2.0..999.0 }
-            .firstOrNull()
-
-        val valorSemSimbolo = if (valorComSimbolo == null) {
-            Regex("""(?:^|\s|\|)(\d{1,3}[.,]\d{2})(?:\s|\||$)""")
-                .findAll(texto)
-                .mapNotNull { it.groupValues.getOrNull(1)?.replace(",", ".")?.toDoubleOrNull() }
-                .filter { it in 3.0..999.0 }
-                .firstOrNull()
-        } else null
-
-        val valor = valorComSimbolo ?: valorSemSimbolo ?: return null
+            .firstOrNull() ?: return null
 
         var totalKm = 0.0
         var achouDistancia = false
