@@ -2,6 +2,7 @@ package com.calculadorganhos.app
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
@@ -18,7 +19,11 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.util.Locale
+import java.util.concurrent.Executors
 
 class OfertaAccessibilityService : AccessibilityService() {
 
@@ -31,7 +36,8 @@ class OfertaAccessibilityService : AccessibilityService() {
         private const val DEFAULT_MIN_KM = 1.50
         private const val DEFAULT_MIN_HORA = 26.00
         private const val DEFAULT_MIN_MINUTO = 0.40
-        private const val INTERVALO_LEITURA_MS = 250L
+        private const val INTERVALO_LEITURA_MS = 450L
+        private const val INTERVALO_OCR_MS = 1800L
 
         private val PACOTES_IGNORADOS = setOf(
             "com.android.systemui",
@@ -69,6 +75,8 @@ class OfertaAccessibilityService : AccessibilityService() {
     }
 
     private var ultimoTempoLeituraMs: Long = 0L
+    private var ultimoTempoOcrMs: Long = 0L
+    private var ocrEmAndamento: Boolean = false
     private var ultimoResumoProcessado: String = ""
     private var windowManager: WindowManager? = null
     private var bolinhaView: TextView? = null
@@ -81,6 +89,10 @@ class OfertaAccessibilityService : AccessibilityService() {
     private var ultimaAprovada: Boolean? = null
     private var ultimoPorKm: Double = 0.0
     private val handler = Handler(Looper.getMainLooper())
+    private val screenshotExecutor = Executors.newSingleThreadExecutor()
+    private val textRecognizer by lazy {
+        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+    }
 
     private fun isPacoteIgnorado(pkg: String): Boolean {
         if (pkg.isBlank() || pkg == packageName) return true
@@ -145,33 +157,82 @@ class OfertaAccessibilityService : AccessibilityService() {
         } catch (_: Exception) {
         }
 
-        if (textos.isEmpty()) return
-
         ultimoTempoLeituraMs = agora
         val textoTela = textos.distinct().joinToString(" | ")
         val resultado = avaliarOferta(textoTela)
 
         if (resultado != null) {
-            ultimaLeitura = "[$pkg] ${resultado.resumo}"
-            if (resultado.resumo != ultimoResumoProcessado) {
-                ultimoResumoProcessado = resultado.resumo
-                ultimoTextoResumo = resultado.resumo
-                ultimaAprovada = resultado.aprovada
-                ultimoPorKm = resultado.porKm
-                atualizarVisualBolinha()
-            }
+            processarResultado(pkg, resultado)
         } else {
-            val temValor = Regex("""R\$\s*\d+(?:[.,]\d{1,2})?""", RegexOption.IGNORE_CASE).containsMatchIn(textoTela)
-            val temDistancia = Regex("""\d+(?:[.,]\d{1,2})?\s*(?:km|m)\b""", RegexOption.IGNORE_CASE).containsMatchIn(textoTela)
-            val temTempo = Regex("""\d+(?:[.,]\d{1,2})?\s*(?:min|mins|minutos?|h)\b""", RegexOption.IGNORE_CASE).containsMatchIn(textoTela)
-            val pareceSaldoOuMenu = textoTela.contains("você está online", ignoreCase = true) ||
-                textoTela.contains("tendências de ganhos", ignoreCase = true) ||
-                textoTela.contains("página inicial", ignoreCase = true) ||
-                textoTela.contains("recursos de segurança", ignoreCase = true)
+            tentarLerPorScreenshot(pkg, agora)
+        }
+    }
 
-            if (temValor && temDistancia && temTempo && !pareceSaldoOuMenu) {
-                ultimaLeitura = "[$pkg] Parcial: ${textoTela.take(180)}"
-            }
+    private fun tentarLerPorScreenshot(pkg: String, agora: Long) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        if (ocrEmAndamento) return
+        if (agora - ultimoTempoOcrMs < INTERVALO_OCR_MS) return
+
+        ocrEmAndamento = true
+        ultimoTempoOcrMs = agora
+
+        try {
+            takeScreenshot(
+                0,
+                screenshotExecutor,
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(screenshot: ScreenshotResult) {
+                        var bitmap: Bitmap? = null
+                        try {
+                            bitmap = Bitmap.wrapHardwareBuffer(
+                                screenshot.hardwareBuffer,
+                                screenshot.colorSpace
+                            )?.copy(Bitmap.Config.ARGB_8888, false)
+                            screenshot.hardwareBuffer.close()
+
+                            if (bitmap == null) {
+                                ocrEmAndamento = false
+                                return
+                            }
+
+                            val image = InputImage.fromBitmap(bitmap, 0)
+                            textRecognizer.process(image)
+                                .addOnSuccessListener { visionText ->
+                                    val textoOcr = visionText.text.replace("\n", " | ")
+                                    val resultadoOcr = avaliarOferta(textoOcr)
+                                    if (resultadoOcr != null) {
+                                        processarResultado(pkg, resultadoOcr)
+                                    }
+                                    ocrEmAndamento = false
+                                }
+                                .addOnFailureListener {
+                                    ocrEmAndamento = false
+                                }
+                        } catch (_: Exception) {
+                            ocrEmAndamento = false
+                        } finally {
+                            bitmap?.recycle()
+                        }
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        ocrEmAndamento = false
+                    }
+                }
+            )
+        } catch (_: Exception) {
+            ocrEmAndamento = false
+        }
+    }
+
+    private fun processarResultado(pkg: String, resultado: Avaliacao) {
+        ultimaLeitura = "[$pkg] ${resultado.resumo}"
+        if (resultado.resumo != ultimoResumoProcessado) {
+            ultimoResumoProcessado = resultado.resumo
+            ultimoTextoResumo = resultado.resumo
+            ultimaAprovada = resultado.aprovada
+            ultimoPorKm = resultado.porKm
+            atualizarVisualBolinha()
         }
     }
 
@@ -534,6 +595,11 @@ class OfertaAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         removerTudo()
+        try {
+            textRecognizer.close()
+        } catch (_: Exception) {
+        }
+        screenshotExecutor.shutdown()
         super.onDestroy()
     }
 
