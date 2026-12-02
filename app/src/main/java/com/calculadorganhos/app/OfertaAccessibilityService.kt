@@ -44,6 +44,7 @@ class OfertaAccessibilityService : AccessibilityService() {
         private const val LARGURA_MAX_OCR = 720
         private const val PAUSA_FALHA_OCR_MS = 6000L
         private const val COOLDOWN_ACEITE_MS = 2500L
+        private const val VELOCIDADE_ESTIMADA_KMH = 25.0
 
         private val PACOTES_99FOOD_EXATOS = setOf(
             "com.nine9.food",
@@ -475,25 +476,38 @@ class OfertaAccessibilityService : AccessibilityService() {
         var totalKm = 0.0
         var achouDistancia = false
 
-        Regex("""(\d+(?:[.,]\d{1,2})?)\s*km\b""", RegexOption.IGNORE_CASE)
-            .findAll(texto)
-            .forEach { m ->
-                val v = m.groupValues.getOrNull(1)?.replace(",", ".")?.toDoubleOrNull() ?: 0.0
-                if (v > 0.0 && v < 300.0) {
-                    totalKm += v
-                    achouDistancia = true
-                }
-            }
+        val distanciaTotalMatch = Regex(
+            """dist[âa]ncia\s+total\s+(\d+(?:[.,]\d{1,2})?)\s*km\b""",
+            RegexOption.IGNORE_CASE
+        ).find(texto)
 
-        Regex("""(\d+(?:[.,]\d{1,2})?)\s*m\b""", RegexOption.IGNORE_CASE)
-            .findAll(texto)
-            .forEach { m ->
-                val v = m.groupValues.getOrNull(1)?.replace(",", ".")?.toDoubleOrNull() ?: 0.0
-                if (v >= 50.0 && v < 10000.0) {
-                    totalKm += (v / 1000.0)
-                    achouDistancia = true
-                }
+        if (distanciaTotalMatch != null) {
+            val v = distanciaTotalMatch.groupValues.getOrNull(1)?.replace(",", ".")?.toDoubleOrNull() ?: 0.0
+            if (v > 0.0 && v < 300.0) {
+                totalKm = v
+                achouDistancia = true
             }
+        } else {
+            Regex("""(\d+(?:[.,]\d{1,2})?)\s*km\b""", RegexOption.IGNORE_CASE)
+                .findAll(texto)
+                .forEach { m ->
+                    val v = m.groupValues.getOrNull(1)?.replace(",", ".")?.toDoubleOrNull() ?: 0.0
+                    if (v > 0.0 && v < 300.0) {
+                        totalKm += v
+                        achouDistancia = true
+                    }
+                }
+
+            Regex("""(\d+(?:[.,]\d{1,2})?)\s*m\b""", RegexOption.IGNORE_CASE)
+                .findAll(texto)
+                .forEach { m ->
+                    val v = m.groupValues.getOrNull(1)?.replace(",", ".")?.toDoubleOrNull() ?: 0.0
+                    if (v >= 50.0 && v < 10000.0) {
+                        totalKm += (v / 1000.0)
+                        achouDistancia = true
+                    }
+                }
+        }
 
         if (!achouDistancia || totalKm <= 0.05) return null
 
@@ -532,7 +546,10 @@ class OfertaAccessibilityService : AccessibilityService() {
                 }
             }
 
-        if (!achouTempo || totalMin <= 0.5) return null
+        // Quando a oferta mostra valor e distância mas não mostra tempo na tela, estima pelo trajeto
+        if (!achouTempo || totalMin <= 0.5) {
+            totalMin = ((totalKm / VELOCIDADE_ESTIMADA_KMH) * 60.0).coerceAtLeast(5.0)
+        }
 
         val ctx: Context = this@OfertaAccessibilityService
         val minKm = getMinKm(ctx)
