@@ -211,7 +211,7 @@ class OfertaAccessibilityService : AccessibilityService() {
                                         processarResultado(pkg, resultadoOcr)
                                     } else {
                                         val amostra = textoOcr.take(150).ifBlank { "(tela sem texto lido)" }
-                                        ultimaLeitura = "[$pkg] OCR ativo: $amostra"
+                                        ultimaLeitura = "[$pkg] OCR ativo:$amostra"
                                         if (ultimaAprovada == null) {
                                             ultimoTextoResumo = "Lendo tela ($pkg)...\n$amostra"
                                             if (expandido) {
@@ -222,11 +222,11 @@ class OfertaAccessibilityService : AccessibilityService() {
                                     ocrEmAndamento = false
                                 }
                                 .addOnFailureListener { e ->
-                                    ultimaLeitura = "[$pkg] Erro ML Kit: ${e.message}"
+                                    ultimaLeitura = "[$pkg] Erro ML Kit:${e.message}"
                                     ocrEmAndamento = false
                                 }
                         } catch (e: Exception) {
-                            ultimaLeitura = "[$pkg] Erro captura: ${e.message}"
+                            ultimaLeitura = "[$pkg] Erro captura:${e.message}"
                             ocrEmAndamento = false
                         } finally {
                             bitmap?.recycle()
@@ -234,7 +234,7 @@ class OfertaAccessibilityService : AccessibilityService() {
                     }
 
                     override fun onFailure(errorCode: Int) {
-                        ultimaLeitura = "[$pkg] Screenshot bloqueado (cod $errorCode)"
+                        ultimaLeitura = "[$pkg] Screenshot bloqueado (cod$errorCode)"
                         if (ultimaAprovada == null) {
                             ultimoTextoResumo = "Captura bloqueada (cod $errorCode)\nVerifique se a app bloqueia print."
                             if (expandido) {
@@ -246,13 +246,13 @@ class OfertaAccessibilityService : AccessibilityService() {
                 }
             )
         } catch (e: Exception) {
-            ultimaLeitura = "[$pkg] Excecao screenshot: ${e.message}"
+            ultimaLeitura = "[$pkg] Excecao screenshot:${e.message}"
             ocrEmAndamento = false
         }
     }
 
     private fun processarResultado(pkg: String, resultado: Avaliacao) {
-        ultimaLeitura = "[$pkg] ${resultado.resumo}"
+        ultimaLeitura = "[$pkg]${resultado.resumo}"
         if (resultado.resumo != ultimoResumoProcessado) {
             ultimoResumoProcessado = resultado.resumo
             ultimoTextoResumo = resultado.resumo
@@ -276,7 +276,6 @@ class OfertaAccessibilityService : AccessibilityService() {
             .replace("RS ", "R$ ")
             .replace("rs ", "R$ ")
 
-        // 1) Valor: aceita R$ 12,50 | R$12.50 | ou valor monetario isolado com virgula/ponto (ex: 12,50)
         val valorComSimbolo = Regex("""R\$\s*(\d+(?:[.,]\d{1,2})?)""", RegexOption.IGNORE_CASE)
             .findAll(texto)
             .mapNotNull { it.groupValues.getOrNull(1)?.replace(",", ".")?.toDoubleOrNull() }
@@ -293,7 +292,6 @@ class OfertaAccessibilityService : AccessibilityService() {
 
         val valor = valorComSimbolo ?: valorSemSimbolo ?: return null
 
-        // 2) Distancia: soma todos os trechos (ex: embarque + viagem) em km ou metros
         var totalKm = 0.0
         var achouDistancia = false
 
@@ -319,7 +317,6 @@ class OfertaAccessibilityService : AccessibilityService() {
 
         if (!achouDistancia || totalKm <= 0.05) return null
 
-        // 3) Tempo: soma trechos (ex: 3 min + 14 min) ou formato 1h 15min
         var totalMin = 0.0
         var achouTempo = false
 
@@ -361,8 +358,118 @@ class OfertaAccessibilityService : AccessibilityService() {
 
         val resumo = String.format(
             Locale.US,
-            "[%s] R$ %.2f | %.1f km | %.0f min\nR$ %.2f/km · R$ %.2f/h · R$ %.2f/min",
+            "[%s] R$\%.2f \vert{} \%.1f km \vert{} \%.0f min\nR$ %.2f/km · R$ %.2f/h · R$ %.2f/min",
             status, valor, totalKm, totalMin, porKm, porHora, porMin
         )
         return Avaliacao(resumo, aprovada, porKm)
     }
+
+    private fun criarFundoBolinha(corHex: Int): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(corHex)
+            setStroke(5, Color.WHITE)
+        }
+    }
+
+    private fun criarFundoCard(corHex: Int): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 28f
+            setColor(corHex)
+            setStroke(3, Color.parseColor("#66FFFFFF"))
+        }
+    }
+
+    private fun resetarLeituraBolinha() {
+        ultimoResumoProcessado = ""
+        ultimoTextoResumo = "Nenhuma oferta calculada ainda.\nAguardando chamada na tela..."
+        ultimaAprovada = null
+        ultimoPorKm = 0.0
+        ultimaLeitura = "Aguardando oferta na tela (Uber / 99 / 99Food)..."
+        atualizarVisualBolinha()
+    }
+
+    private fun atualizarVisualBolinha() {
+        handler.post {
+            try {
+                val cor = when (ultimaAprovada) {
+                    true -> Color.parseColor("#F21B5E20")
+                    false -> Color.parseColor("#F2B71C1C")
+                    null -> Color.parseColor("#F2263238")
+                }
+                bolinhaView?.background = criarFundoBolinha(cor)
+                bolinhaView?.text = if (ultimaAprovada == null) {
+                    "CG"
+                } else {
+                    String.format(Locale.US, "%.2f", ultimoPorKm)
+                }
+
+                if (expandido) {
+                    mostrarCardExpandido()
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun garantirBolinhaNaTela() {
+        val ctx: Context = this@OfertaAccessibilityService
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(ctx)) return
+
+        handler.post {
+            try {
+                if (windowManager == null) {
+                    windowManager = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                }
+                if (bolinhaView == null) {
+                    val tamanho = 144
+                    val bolinha = TextView(ctx).apply {
+                        text = "CG"
+                        textSize = 15f
+                        setTextColor(Color.WHITE)
+                        setTypeface(typeface, Typeface.BOLD)
+                        gravity = Gravity.CENTER
+                        background = criarFundoBolinha(Color.parseColor("#F2263238"))
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                            elevation = 12f
+                        }
+                    }
+
+                    val tipoJanela = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                    } else {
+                        @Suppress("DEPRECATION")
+                        WindowManager.LayoutParams.TYPE_PHONE
+                    }
+
+                    val params = WindowManager.LayoutParams(
+                        tamanho,
+                        tamanho,
+                        tipoJanela,
+                        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                        PixelFormat.TRANSLUCENT
+                    ).apply {
+                        gravity = Gravity.TOP or Gravity.START
+                        x = 24
+                        y = 260
+                    }
+
+                    var initialX = 0
+                    var initialY = 0
+                    var touchX = 0f
+                    var touchY = 0f
+                    var moveu = false
+
+                    bolinha.setOnTouchListener { _, event ->
+                        when (event.action) {
+                            MotionEvent.ACTION_DOWN -> {
+                                initialX = params.x
+                                initialY = params.y
+                                touchX = event.rawX
+                                touchY = event.rawY
+                                moveu = false
+                                true
+                            }
+                            MotionEvent.ACTION_MOVE -> {
+                                val dx = (event.rawX - touchX).toInt()
