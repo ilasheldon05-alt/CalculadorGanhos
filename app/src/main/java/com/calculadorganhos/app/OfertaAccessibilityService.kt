@@ -1,10 +1,13 @@
 package com.calculadorganhos.app
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -37,25 +40,18 @@ class OfertaAccessibilityService : AccessibilityService() {
         private const val DEFAULT_MIN_KM = 1.50
         private const val DEFAULT_MIN_HORA = 26.00
         private const val DEFAULT_MIN_MINUTO = 0.40
-        private const val CICLO_ATIVO_MS = 1100L
+        private const val CICLO_ATIVO_MS = 1000L
         private const val LARGURA_MAX_OCR = 720
         private const val PAUSA_FALHA_OCR_MS = 6000L
+        private const val COOLDOWN_ACEITE_MS = 2500L
 
-        private val PACOTES_ALVO = setOf(
-            "com.ubercab.driver",
-            "com.sdu.didi.psnger",
-            "com.didi.global.passenger",
-            "com.didi.driver",
-            "com.taxis99",
-            "com.taxis99.driver",
+        private val PACOTES_99FOOD_EXATOS = setOf(
             "com.nine9.food",
-            "com.didi.food.driver",
-            "com.rappi.peoples",
-            "com.grabi.rappi"
+            "com.didi.food.driver"
         )
 
         @Volatile
-        var ultimaLeitura: String = "Aguardando oferta na tela (Uber / 99 / 99Food)..."
+        var ultimaLeitura: String = "Aguardando toque na tela do 99Food..."
 
         private fun lerMinimo(context: Context, chave: String, padrao: Double): Double {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -71,6 +67,8 @@ class OfertaAccessibilityService : AccessibilityService() {
 
     private var ocrEmAndamento: Boolean = false
     private var bloquearOcrAteMs: Long = 0L
+    private var ultimoCliqueAceiteMs: Long = 0L
+    private var toquePendenteNo99Food: Boolean = false
     private var ultimoResumoProcessado: String = ""
     private var ultimoPacoteAtivo: String = ""
     private var servicoAtivo: Boolean = false
@@ -81,7 +79,7 @@ class OfertaAccessibilityService : AccessibilityService() {
     private var txtCardDetalhes: TextView? = null
     private var txtCardMetas: TextView? = null
     private var expandido = false
-    private var ultimoTextoResumo = "Nenhuma oferta calculada ainda.\nAguardando chamada na tela..."
+    private var ultimoTextoResumo = "Nenhuma oferta calculada ainda.\nToque na tela do 99Food para avaliar e aceitar."
     private var ultimaAprovada: Boolean? = null
     private var ultimoPorKm: Double = 0.0
     private var recognizer: TextRecognizer? = null
@@ -119,7 +117,9 @@ class OfertaAccessibilityService : AccessibilityService() {
             if (!servicoAtivo) return
             try {
                 garantirBolinhaNaTela()
-                executarCicloLeitura()
+                if (toquePendenteNo99Food) {
+                    executarCicloLeitura()
+                }
             } catch (_: Exception) {
             } finally {
                 handler.postDelayed(this, CICLO_ATIVO_MS)
@@ -127,15 +127,11 @@ class OfertaAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun isPacoteEntregaPermitido(pkg: String): Boolean {
+    private fun isPacote99Food(pkg: String): Boolean {
         if (pkg.isBlank() || pkg == packageName) return false
         val lower = pkg.lowercase(Locale.ROOT)
-        if (PACOTES_ALVO.any { lower == it || lower.startsWith("$it.") }) return true
-        return lower.contains("uber") ||
-            lower.contains("99") ||
-            lower.contains("didi") ||
-            lower.contains("rappi") ||
-            lower.contains("ifood")
+        if (PACOTES_99FOOD_EXATOS.contains(lower)) return true
+        return lower.contains("99food") || lower.contains("didi.food") || lower.contains("nine9.food")
     }
 
     private fun coletarTextos(node: AccessibilityNodeInfo?, destino: MutableList<String>) {
@@ -161,11 +157,26 @@ class OfertaAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        val pkg = event?.packageName?.toString() ?: ""
+        if (event == null) return
+        val pkg = event.packageName?.toString() ?: ""
         if (pkg.isNotBlank() && pkg != packageName) {
             ultimoPacoteAtivo = pkg
         }
         garantirBolinhaNaTela()
+
+        if (!isPacote99Food(ultimoPacoteAtivo)) {
+            toquePendenteNo99Food = false
+            return
+        }
+
+        val eventoDeToque = event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED ||
+            event.eventType == AccessibilityEvent.TYPE_TOUCH_INTERACTION_START ||
+            event.eventType == AccessibilityEvent.TYPE_TOUCH_INTERACTION_END
+
+        if (eventoDeToque) {
+            toquePendenteNo99Food = true
+            executarCicloLeitura()
+        }
     }
 
     private fun executarCicloLeitura() {
@@ -187,7 +198,7 @@ class OfertaAccessibilityService : AccessibilityService() {
                     try {
                         win.root?.let { rootWin ->
                             val p = rootWin.packageName?.toString() ?: ""
-                            if (p.isNotBlank() && p != packageName && isPacoteEntregaPermitido(p)) {
+                            if (p.isNotBlank() && p != packageName && isPacote99Food(p)) {
                                 pkgDetectado = p
                             }
                             coletarTextos(rootWin, textos)
@@ -199,7 +210,8 @@ class OfertaAccessibilityService : AccessibilityService() {
         } catch (_: Exception) {
         }
 
-        if (!isPacoteEntregaPermitido(pkgDetectado)) {
+        if (!isPacote99Food(pkgDetectado)) {
+            toquePendenteNo99Food = false
             return
         }
 
@@ -208,21 +220,128 @@ class OfertaAccessibilityService : AccessibilityService() {
 
         if (resultado != null) {
             processarResultado(pkgDetectado, resultado)
-        } else {
-            if (textoTela.isNotBlank() && ultimaAprovada == null && System.currentTimeMillis() < bloquearOcrAteMs) {
-                ultimaLeitura = "[$pkgDetectado] Nós: ${textoTela.take(140)}"
+            if (resultado.aprovada) {
+                tentarAceitarOferta99Food()
             }
+            toquePendenteNo99Food = false
+        } else {
             tentarLerPorScreenshot(pkgDetectado)
         }
+    }
+
+    private fun tentarAceitarOferta99Food() {
+        val agora = System.currentTimeMillis()
+        if (agora - ultimoCliqueAceiteMs < COOLDOWN_ACEITE_MS) return
+
+        val palavrasAceite = listOf(
+            "aceitar",
+            "pegar",
+            "aceitar entrega",
+            "aceitar corrida",
+            "confirmar"
+        )
+
+        var clicouNo = false
+        try {
+            val roots = mutableListOf<AccessibilityNodeInfo>()
+            rootInActiveWindow?.let { roots.add(it) }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                windows?.forEach { win -> win.root?.let { roots.add(it) } }
+            }
+
+            for (root in roots) {
+                if (procurarEclicarBotaoAceite(root, palavrasAceite)) {
+                    clicouNo = true
+                    break
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        if (clicouNo) {
+            ultimoCliqueAceiteMs = agora
+            ultimaLeitura = "$ultimaLeitura · Aceite disparado"
+            return
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            val metrics = resources.displayMetrics
+            val x = (metrics.widthPixels * 0.50f).coerceIn(50f, metrics.widthPixels - 50f)
+            val y = (metrics.heightPixels * 0.84f).coerceIn(50f, metrics.heightPixels - 50f)
+
+            val path = Path().apply {
+                moveTo(x, y)
+            }
+            val gesture = GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(path, 0L, 80L))
+                .build()
+
+            val disparou = dispatchGesture(gesture, null, null)
+            if (disparou) {
+                ultimoCliqueAceiteMs = agora
+                ultimaLeitura = "$ultimaLeitura · Toque de aceite enviado"
+            }
+        }
+    }
+
+    private fun procurarEclicarBotaoAceite(
+        node: AccessibilityNodeInfo?,
+        palavrasAceite: List<String>
+    ): Boolean {
+        if (node == null) return false
+        try {
+            val texto = (node.text?.toString() ?: "").trim().lowercase(Locale.ROOT)
+            val desc = (node.contentDescription?.toString() ?: "").trim().lowercase(Locale.ROOT)
+            val combinado = "$texto $desc"
+
+            val corresponde = palavrasAceite.any { palavra ->
+                combinado == palavra || combinado.contains(palavra)
+            }
+
+            if (corresponde && !combinado.contains("recusar") && !combinado.contains("ignorar")) {
+                var alvo: AccessibilityNodeInfo? = node
+                while (alvo != null && !alvo.isClickable) {
+                    alvo = alvo.parent
+                }
+                if (alvo != null && alvo.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    return true
+                }
+                val rect = Rect()
+                node.getBoundsInScreen(rect)
+                if (!rect.isEmpty && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    val path = Path().apply {
+                        moveTo(rect.exactCenterX(), rect.exactCenterY())
+                    }
+                    val gesture = GestureDescription.Builder()
+                        .addStroke(GestureDescription.StrokeDescription(path, 0L, 80L))
+                        .build()
+                    if (dispatchGesture(gesture, null, null)) {
+                        return true
+                    }
+                }
+            }
+
+            for (i in 0 until node.childCount) {
+                if (procurarEclicarBotaoAceite(node.getChild(i), palavrasAceite)) {
+                    return true
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return false
     }
 
     private fun tentarLerPorScreenshot(pkg: String) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             ultimaLeitura = "[$pkg] OCR exige Android 11+"
+            toquePendenteNo99Food = false
             return
         }
         val agora = System.currentTimeMillis()
-        if (agora < bloquearOcrAteMs) return
+        if (agora < bloquearOcrAteMs) {
+            toquePendenteNo99Food = false
+            return
+        }
         if (ocrEmAndamento) return
         ocrEmAndamento = true
 
@@ -243,6 +362,7 @@ class OfertaAccessibilityService : AccessibilityService() {
                             if (copiaBase == null) {
                                 ultimaLeitura = "[$pkg] Falha ao gerar imagem OCR"
                                 ocrEmAndamento = false
+                                toquePendenteNo99Food = false
                                 return
                             }
 
@@ -254,17 +374,21 @@ class OfertaAccessibilityService : AccessibilityService() {
                                     val resultadoOcr = avaliarOferta(textoOcr)
                                     if (resultadoOcr != null) {
                                         processarResultado(pkg, resultadoOcr)
+                                        if (resultadoOcr.aprovada) {
+                                            tentarAceitarOferta99Food()
+                                        }
                                     } else {
                                         val amostra = textoOcr.take(150).ifBlank { "(tela sem texto lido)" }
                                         ultimaLeitura = "[$pkg] OCR ativo: $amostra"
                                         if (ultimaAprovada == null) {
-                                            ultimoTextoResumo = "Lendo app de entrega ($pkg)...\n$amostra"
+                                            ultimoTextoResumo = "Lendo 99Food ($pkg)...\n$amostra"
                                             if (expandido) {
                                                 handler.post { mostrarCardExpandido() }
                                             }
                                         }
                                     }
                                     ocrEmAndamento = false
+                                    toquePendenteNo99Food = false
                                 }
                                 .addOnFailureListener { e ->
                                     reiniciarRecognizer()
@@ -273,6 +397,7 @@ class OfertaAccessibilityService : AccessibilityService() {
                                         ultimaLeitura = "[$pkg] OCR indisponivel (${e.message?.take(60)})"
                                     }
                                     ocrEmAndamento = false
+                                    toquePendenteNo99Food = false
                                 }
                         } catch (e: Exception) {
                             reiniciarRecognizer()
@@ -281,6 +406,7 @@ class OfertaAccessibilityService : AccessibilityService() {
                                 ultimaLeitura = "[$pkg] Erro captura: ${e.message?.take(60)}"
                             }
                             ocrEmAndamento = false
+                            toquePendenteNo99Food = false
                         } finally {
                             bitmap?.recycle()
                         }
@@ -292,6 +418,7 @@ class OfertaAccessibilityService : AccessibilityService() {
                             ultimaLeitura = "[$pkg] Screenshot bloqueado (cod $errorCode)"
                         }
                         ocrEmAndamento = false
+                        toquePendenteNo99Food = false
                     }
                 }
             )
@@ -301,6 +428,7 @@ class OfertaAccessibilityService : AccessibilityService() {
                 ultimaLeitura = "[$pkg] Excecao screenshot: ${e.message?.take(60)}"
             }
             ocrEmAndamento = false
+            toquePendenteNo99Food = false
         }
     }
 
@@ -426,10 +554,10 @@ class OfertaAccessibilityService : AccessibilityService() {
 
     private fun resetarLeituraBolinha() {
         ultimoResumoProcessado = ""
-        ultimoTextoResumo = "Nenhuma oferta calculada ainda.\nAguardando chamada na tela..."
+        ultimoTextoResumo = "Nenhuma oferta calculada ainda.\nToque na tela do 99Food para avaliar e aceitar."
         ultimaAprovada = null
         ultimoPorKm = 0.0
-        ultimaLeitura = "Aguardando oferta na tela (Uber / 99 / 99Food)..."
+        ultimaLeitura = "Aguardando toque na tela do 99Food..."
         atualizarVisualBolinha()
     }
 
@@ -704,6 +832,7 @@ class OfertaAccessibilityService : AccessibilityService() {
 
     private fun removerTudo() {
         servicoAtivo = false
+        toquePendenteNo99Food = false
         handler.removeCallbacks(cicloMonitoramento)
         removerCardExpandido()
         try {
