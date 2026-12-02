@@ -31,7 +31,7 @@ class OfertaAccessibilityService : AccessibilityService() {
         private const val DEFAULT_MIN_KM = 1.50
         private const val DEFAULT_MIN_HORA = 26.00
         private const val DEFAULT_MIN_MINUTO = 0.40
-        private const val INTERVALO_LEITURA_MS = 450L
+        private const val INTERVALO_LEITURA_MS = 250L
 
         private val PACOTES_IGNORADOS = setOf(
             "com.android.systemui",
@@ -121,20 +121,14 @@ class OfertaAccessibilityService : AccessibilityService() {
 
         try {
             rootInActiveWindow?.let { root ->
-                val rootPkg = root.packageName?.toString() ?: ""
-                if (!isPacoteIgnorado(rootPkg)) {
-                    coletarTextos(root, textos)
-                }
+                coletarTextos(root, textos)
             }
         } catch (_: Exception) {
         }
 
         try {
             evento.source?.let { src ->
-                val srcPkg = src.packageName?.toString() ?: ""
-                if (!isPacoteIgnorado(srcPkg)) {
-                    coletarTextos(src, textos)
-                }
+                coletarTextos(src, textos)
             }
         } catch (_: Exception) {
         }
@@ -143,11 +137,7 @@ class OfertaAccessibilityService : AccessibilityService() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 windows?.forEach { win ->
                     try {
-                        val rootWin = win.root
-                        val winPkg = rootWin?.packageName?.toString() ?: ""
-                        if (!isPacoteIgnorado(winPkg)) {
-                            rootWin?.let { coletarTextos(it, textos) }
-                        }
+                        win.root?.let { coletarTextos(it, textos) }
                     } catch (_: Exception) {
                     }
                 }
@@ -180,7 +170,7 @@ class OfertaAccessibilityService : AccessibilityService() {
                 textoTela.contains("recursos de segurança", ignoreCase = true)
 
             if (temValor && temDistancia && temTempo && !pareceSaldoOuMenu) {
-                ultimaLeitura = "[$pkg] Aguardando dados completos da oferta..."
+                ultimaLeitura = "[$pkg] Parcial: ${textoTela.take(180)}"
             }
         }
     }
