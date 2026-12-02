@@ -211,7 +211,7 @@ class OfertaAccessibilityService : AccessibilityService() {
                                         processarResultado(pkg, resultadoOcr)
                                     } else {
                                         val amostra = textoOcr.take(150).ifBlank { "(tela sem texto lido)" }
-                                        ultimaLeitura = "[$pkg] OCR ativo:$amostra"
+                                        ultimaLeitura = "[$pkg] OCR ativo: $amostra"
                                         if (ultimaAprovada == null) {
                                             ultimoTextoResumo = "Lendo tela ($pkg)...\n$amostra"
                                             if (expandido) {
@@ -222,11 +222,11 @@ class OfertaAccessibilityService : AccessibilityService() {
                                     ocrEmAndamento = false
                                 }
                                 .addOnFailureListener { e ->
-                                    ultimaLeitura = "[$pkg] Erro ML Kit:${e.message}"
+                                    ultimaLeitura = "[$pkg] Erro ML Kit: ${e.message}"
                                     ocrEmAndamento = false
                                 }
                         } catch (e: Exception) {
-                            ultimaLeitura = "[$pkg] Erro captura:${e.message}"
+                            ultimaLeitura = "[$pkg] Erro captura: ${e.message}"
                             ocrEmAndamento = false
                         } finally {
                             bitmap?.recycle()
@@ -234,7 +234,7 @@ class OfertaAccessibilityService : AccessibilityService() {
                     }
 
                     override fun onFailure(errorCode: Int) {
-                        ultimaLeitura = "[$pkg] Screenshot bloqueado (cod$errorCode)"
+                        ultimaLeitura = "[$pkg] Screenshot bloqueado (cod $errorCode)"
                         if (ultimaAprovada == null) {
                             ultimoTextoResumo = "Captura bloqueada (cod $errorCode)\nVerifique se a app bloqueia print."
                             if (expandido) {
@@ -246,13 +246,13 @@ class OfertaAccessibilityService : AccessibilityService() {
                 }
             )
         } catch (e: Exception) {
-            ultimaLeitura = "[$pkg] Excecao screenshot:${e.message}"
+            ultimaLeitura = "[$pkg] Excecao screenshot: ${e.message}"
             ocrEmAndamento = false
         }
     }
 
     private fun processarResultado(pkg: String, resultado: Avaliacao) {
-        ultimaLeitura = "[$pkg]${resultado.resumo}"
+        ultimaLeitura = "[$pkg] ${resultado.resumo}"
         if (resultado.resumo != ultimoResumoProcessado) {
             ultimoResumoProcessado = resultado.resumo
             ultimoTextoResumo = resultado.resumo
@@ -358,7 +358,7 @@ class OfertaAccessibilityService : AccessibilityService() {
 
         val resumo = String.format(
             Locale.US,
-            "[%s] R$\%.2f \vert{} \%.1f km \vert{} \%.0f min\nR$ %.2f/km · R$ %.2f/h · R$ %.2f/min",
+            "[%s] R$ %.2f | %.1f km | %.0f min\nR$ %.2f/km · R$ %.2f/h · R$ %.2f/min",
             status, valor, totalKm, totalMin, porKm, porHora, porMin
         )
         return Avaliacao(resumo, aprovada, porKm)
@@ -473,3 +473,215 @@ class OfertaAccessibilityService : AccessibilityService() {
                             }
                             MotionEvent.ACTION_MOVE -> {
                                 val dx = (event.rawX - touchX).toInt()
+                                val dy = (event.rawY - touchY).toInt()
+                                if (Math.abs(dx) > 10 || Math.abs(dy) > 10) {
+                                    moveu = true
+                                }
+                                params.x = Math.max(0, initialX + dx)
+                                params.y = Math.max(0, initialY + dy)
+                                windowManager?.updateViewLayout(bolinha, params)
+                                true
+                            }
+                            MotionEvent.ACTION_UP -> {
+                                if (!moveu) {
+                                    alternarCardExpandido()
+                                }
+                                true
+                            }
+                            else -> false
+                        }
+                    }
+
+                    windowManager?.addView(bolinha, params)
+                    bolinhaView = bolinha
+                }
+                atualizarVisualBolinha()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun alternarCardExpandido() {
+        if (expandido) {
+            removerCardExpandido()
+        } else {
+            mostrarCardExpandido()
+        }
+    }
+
+    private fun mostrarCardExpandido() {
+        val ctx: Context = this@OfertaAccessibilityService
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(ctx)) return
+
+        try {
+            if (windowManager == null) {
+                windowManager = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            }
+            if (cardExpandidoView == null) {
+                val container = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(36, 28, 36, 28)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                        elevation = 16f
+                    }
+                }
+
+                val topoRow = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+
+                val titulo = TextView(ctx).apply {
+                    textSize = 18f
+                    setTextColor(Color.WHITE)
+                    setTypeface(typeface, Typeface.BOLD)
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                }
+
+                val btnFechar = TextView(ctx).apply {
+                    text = "✕"
+                    textSize = 18f
+                    setTextColor(Color.WHITE)
+                    setTypeface(typeface, Typeface.BOLD)
+                    setPadding(24, 6, 12, 6)
+                    setOnClickListener { removerCardExpandido() }
+                }
+
+                topoRow.addView(titulo)
+                topoRow.addView(btnFechar)
+
+                val detalhes = TextView(ctx).apply {
+                    textSize = 15f
+                    setTextColor(Color.WHITE)
+                    setPadding(0, 12, 0, 10)
+                }
+
+                val metas = TextView(ctx).apply {
+                    textSize = 13f
+                    setTextColor(Color.parseColor("#E0E0E0"))
+                    setPadding(0, 0, 0, 16)
+                }
+
+                val acoesRow = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                }
+
+                val btnReset = Button(ctx).apply {
+                    text = "RESETAR CG"
+                    textSize = 12f
+                    setTextColor(Color.WHITE)
+                    setBackgroundColor(Color.parseColor("#37474F"))
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        setMargins(0, 0, 12, 0)
+                    }
+                    setOnClickListener { resetarLeituraBolinha() }
+                }
+
+                val btnOcultar = Button(ctx).apply {
+                    text = "FECHAR"
+                    textSize = 12f
+                    setTextColor(Color.WHITE)
+                    setBackgroundColor(Color.parseColor("#212121"))
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        setMargins(12, 0, 0, 0)
+                    }
+                    setOnClickListener { removerCardExpandido() }
+                }
+
+                acoesRow.addView(btnReset)
+                acoesRow.addView(btnOcultar)
+
+                container.addView(topoRow)
+                container.addView(detalhes)
+                container.addView(metas)
+                container.addView(acoesRow)
+
+                val tipoJanela = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                } else {
+                    @Suppress("DEPRECATION")
+                    WindowManager.LayoutParams.TYPE_PHONE
+                }
+
+                val params = WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    tipoJanela,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    PixelFormat.TRANSLUCENT
+                ).apply {
+                    gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                    x = 24
+                    y = 430
+                    width = WindowManager.LayoutParams.MATCH_PARENT
+                }
+
+                container.setOnClickListener { removerCardExpandido() }
+                windowManager?.addView(container, params)
+                cardExpandidoView = container
+                txtCardTitulo = titulo
+                txtCardDetalhes = detalhes
+                txtCardMetas = metas
+            }
+
+            val corFundo = when (ultimaAprovada) {
+                true -> Color.parseColor("#F21B5E20")
+                false -> Color.parseColor("#F2B71C1C")
+                null -> Color.parseColor("#F2263238")
+            }
+            cardExpandidoView?.background = criarFundoCard(corFundo)
+
+            val linhas = ultimoTextoResumo.split("\n")
+            txtCardTitulo?.text = linhas.getOrElse(0) { "Calculador de Ganhos" }
+            txtCardDetalhes?.text = linhas.getOrElse(1) { ultimoTextoResumo }
+            txtCardMetas?.text = String.format(
+                Locale.US,
+                "Mínimos ativos: R$ %.2f/km · R$ %.2f/h · R$ %.2f/min",
+                getMinKm(ctx),
+                getMinHora(ctx),
+                getMinMinuto(ctx)
+            )
+            expandido = true
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun removerCardExpandido() {
+        try {
+            cardExpandidoView?.let { windowManager?.removeView(it) }
+        } catch (_: Exception) {
+        } finally {
+            cardExpandidoView = null
+            txtCardTitulo = null
+            txtCardDetalhes = null
+            txtCardMetas = null
+            expandido = false
+        }
+    }
+
+    private fun removerTudo() {
+        servicoAtivo = false
+        handler.removeCallbacks(cicloMonitoramento)
+        removerCardExpandido()
+        try {
+            bolinhaView?.let { windowManager?.removeView(it) }
+        } catch (_: Exception) {
+        } finally {
+            bolinhaView = null
+        }
+    }
+
+    override fun onDestroy() {
+        removerTudo()
+        try {
+            textRecognizer.close()
+        } catch (_: Exception) {
+        }
+        screenshotExecutor.shutdown()
+        super.onDestroy()
+    }
+
+    override fun onInterrupt() {
+        removerTudo()
+    }
+}
