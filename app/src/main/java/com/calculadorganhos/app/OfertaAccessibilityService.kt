@@ -38,6 +38,8 @@ class OfertaAccessibilityService : AccessibilityService() {
         private const val DEFAULT_MIN_HORA = 26.00
         private const val DEFAULT_MIN_MINUTO = 0.40
         private const val CICLO_ATIVO_MS = 1100L
+        private const val LARGURA_MAX_OCR = 720
+        private const val PAUSA_FALHA_OCR_MS = 2200L
 
         private val PACOTES_ALVO = setOf(
             "com.ubercab.driver",
@@ -68,6 +70,7 @@ class OfertaAccessibilityService : AccessibilityService() {
     }
 
     private var ocrEmAndamento: Boolean = false
+    private var bloquearOcrAteMs: Long = 0L
     private var ultimoResumoProcessado: String = ""
     private var ultimoPacoteAtivo: String = ""
     private var servicoAtivo: Boolean = false
@@ -97,6 +100,18 @@ class OfertaAccessibilityService : AccessibilityService() {
         } catch (_: Exception) {
         }
         recognizer = null
+    }
+
+    private fun prepararBitmapParaOcr(origem: Bitmap): Bitmap {
+        if (origem.width <= LARGURA_MAX_OCR) return origem
+        val altura = ((origem.height.toFloat() / origem.width.toFloat()) * LARGURA_MAX_OCR)
+            .toInt()
+            .coerceAtLeast(1)
+        val redimensionado = Bitmap.createScaledBitmap(origem, LARGURA_MAX_OCR, altura, true)
+        if (redimensionado != origem) {
+            origem.recycle()
+        }
+        return redimensionado
     }
 
     private val cicloMonitoramento = object : Runnable {
@@ -203,6 +218,8 @@ class OfertaAccessibilityService : AccessibilityService() {
             ultimaLeitura = "[$pkg] OCR exige Android 11+"
             return
         }
+        val agora = System.currentTimeMillis()
+        if (agora < bloquearOcrAteMs) return
         if (ocrEmAndamento) return
         ocrEmAndamento = true
 
@@ -214,18 +231,19 @@ class OfertaAccessibilityService : AccessibilityService() {
                     override fun onSuccess(screenshot: ScreenshotResult) {
                         var bitmap: Bitmap? = null
                         try {
-                            bitmap = Bitmap.wrapHardwareBuffer(
+                            val copiaBase = Bitmap.wrapHardwareBuffer(
                                 screenshot.hardwareBuffer,
                                 screenshot.colorSpace
                             )?.copy(Bitmap.Config.ARGB_8888, false)
                             screenshot.hardwareBuffer.close()
 
-                            if (bitmap == null) {
+                            if (copiaBase == null) {
                                 ultimaLeitura = "[$pkg] Falha ao gerar imagem OCR"
                                 ocrEmAndamento = false
                                 return
                             }
 
+                            bitmap = prepararBitmapParaOcr(copiaBase)
                             val image = InputImage.fromBitmap(bitmap, 0)
                             obterRecognizer().process(image)
                                 .addOnSuccessListener { visionText ->
@@ -247,11 +265,13 @@ class OfertaAccessibilityService : AccessibilityService() {
                                 }
                                 .addOnFailureListener { e ->
                                     reiniciarRecognizer()
-                                    ultimaLeitura = "[$pkg] OCR reiniciando: ${e.message}"
+                                    bloquearOcrAteMs = System.currentTimeMillis() + PAUSA_FALHA_OCR_MS
+                                    ultimaLeitura = "[$pkg] OCR indisponivel: ${e.message}"
                                     ocrEmAndamento = false
                                 }
                         } catch (e: Exception) {
                             reiniciarRecognizer()
+                            bloquearOcrAteMs = System.currentTimeMillis() + PAUSA_FALHA_OCR_MS
                             ultimaLeitura = "[$pkg] Erro captura: ${e.message}"
                             ocrEmAndamento = false
                         } finally {
@@ -260,6 +280,7 @@ class OfertaAccessibilityService : AccessibilityService() {
                     }
 
                     override fun onFailure(errorCode: Int) {
+                        bloquearOcrAteMs = System.currentTimeMillis() + PAUSA_FALHA_OCR_MS
                         ultimaLeitura = "[$pkg] Screenshot bloqueado (cod $errorCode)"
                         if (ultimaAprovada == null) {
                             ultimoTextoResumo = "Captura bloqueada (cod $errorCode)\nVerifique se a app bloqueia print."
@@ -272,6 +293,7 @@ class OfertaAccessibilityService : AccessibilityService() {
                 }
             )
         } catch (e: Exception) {
+            bloquearOcrAteMs = System.currentTimeMillis() + PAUSA_FALHA_OCR_MS
             ultimaLeitura = "[$pkg] Excecao screenshot: ${e.message}"
             ocrEmAndamento = false
         }
