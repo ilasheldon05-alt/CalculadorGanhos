@@ -47,7 +47,9 @@ class OfertaAccessibilityService : AccessibilityService() {
 
         private val PACOTES_99FOOD_EXATOS = setOf(
             "com.nine9.food",
-            "com.didi.food.driver"
+            "com.didi.food.driver",
+            "com.taxis99",
+            "com.taxis99.driver"
         )
 
         @Volatile
@@ -130,8 +132,9 @@ class OfertaAccessibilityService : AccessibilityService() {
     private fun isPacote99Food(pkg: String): Boolean {
         if (pkg.isBlank() || pkg == packageName) return false
         val lower = pkg.lowercase(Locale.ROOT)
+        if (lower.contains("uber") || lower.contains("ifood") || lower.contains("rappi")) return false
         if (PACOTES_99FOOD_EXATOS.contains(lower)) return true
-        return lower.contains("99food") || lower.contains("didi.food") || lower.contains("nine9.food")
+        return lower.contains("99food") || lower.contains("didi.food") || lower.contains("nine9") || lower.contains("99")
     }
 
     private fun coletarTextos(node: AccessibilityNodeInfo?, destino: MutableList<String>) {
@@ -238,7 +241,8 @@ class OfertaAccessibilityService : AccessibilityService() {
             "pegar",
             "aceitar entrega",
             "aceitar corrida",
-            "confirmar"
+            "confirmar",
+            "ir para"
         )
 
         var clicouNo = false
@@ -294,11 +298,16 @@ class OfertaAccessibilityService : AccessibilityService() {
             val desc = (node.contentDescription?.toString() ?: "").trim().lowercase(Locale.ROOT)
             val combinado = "$texto $desc"
 
+            val bloqueado = combinado.contains("recusar") ||
+                combinado.contains("ignorar") ||
+                combinado.contains("rejeitar") ||
+                combinado.contains("fechar")
+
             val corresponde = palavrasAceite.any { palavra ->
                 combinado == palavra || combinado.contains(palavra)
             }
 
-            if (corresponde && !combinado.contains("recusar") && !combinado.contains("ignorar")) {
+            if (corresponde && !bloqueado) {
                 var alvo: AccessibilityNodeInfo? = node
                 while (alvo != null && !alvo.isClickable) {
                     alvo = alvo.parent
@@ -454,8 +463,8 @@ class OfertaAccessibilityService : AccessibilityService() {
 
         val texto = textoBruto
             .replace("R $", "R$")
-            .replace("RS ", "R$ ")
-            .replace("rs ", "R$ ")
+            .replace("R$", "R$ ")
+            .replace(Regex("""\bRS\b""", RegexOption.IGNORE_CASE), "R$")
 
         val valor = Regex("""R\$\s*(\d+(?:[.,]\d{1,2})?)""", RegexOption.IGNORE_CASE)
             .findAll(texto)
@@ -503,8 +512,18 @@ class OfertaAccessibilityService : AccessibilityService() {
                 " "
             }
 
+        val textoSemHoras = Regex("""(\d+(?:[.,]\d{1,2})?)\s*h\b""", RegexOption.IGNORE_CASE)
+            .replace(textoSemHm) { m ->
+                val h = m.groupValues.getOrNull(1)?.replace(",", ".")?.toDoubleOrNull() ?: 0.0
+                if (h > 0.0 && h < 24.0) {
+                    totalMin += (h * 60.0)
+                    achouTempo = true
+                }
+                " "
+            }
+
         Regex("""(\d+(?:[.,]\d{1,2})?)\s*(?:min|mins|minutos?)\b""", RegexOption.IGNORE_CASE)
-            .findAll(textoSemHm)
+            .findAll(textoSemHoras)
             .forEach { m ->
                 val v = m.groupValues.getOrNull(1)?.replace(",", ".")?.toDoubleOrNull() ?: 0.0
                 if (v > 0.0 && v < 600.0) {
