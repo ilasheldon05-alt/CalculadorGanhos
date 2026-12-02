@@ -511,6 +511,98 @@ class OfertaAccessibilityService : AccessibilityService() {
                     }
                     setOnClickListener { removerCardExpandido() }
                 }
+                                acoesRow.addView(btnReset)
+                acoesRow.addView(btnOcultar)
 
-                acoesRow.addView(btnReset)
-                acoesRow.addV
+                container.addView(topoRow)
+                container.addView(detalhes)
+                container.addView(metas)
+                container.addView(acoesRow)
+
+                val tipoJanela = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                } else {
+                    @Suppress("DEPRECATION")
+                    WindowManager.LayoutParams.TYPE_PHONE
+                }
+
+                val params = WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    tipoJanela,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    PixelFormat.TRANSLUCENT
+                ).apply {
+                    gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                    x = 24
+                    y = 430
+                    width = WindowManager.LayoutParams.MATCH_PARENT
+                }
+
+                container.setOnClickListener { removerCardExpandido() }
+                windowManager?.addView(container, params)
+                cardExpandidoView = container
+                txtCardTitulo = titulo
+                txtCardDetalhes = detalhes
+                txtCardMetas = metas
+            }
+
+            val corFundo = when (ultimaAprovada) {
+                true -> Color.parseColor("#F21B5E20")
+                false -> Color.parseColor("#F2B71C1C")
+                null -> Color.parseColor("#F2263238")
+            }
+            cardExpandidoView?.background = criarFundoCard(corFundo)
+
+            val linhas = ultimoTextoResumo.split("\n")
+            txtCardTitulo?.text = linhas.getOrElse(0) { "Calculador de Ganhos" }
+            txtCardDetalhes?.text = linhas.getOrElse(1) { ultimoTextoResumo }
+            txtCardMetas?.text = String.format(
+                Locale.US,
+                "Mínimos ativos: R$ %.2f/km · R$ %.2f/h · R$ %.2f/min",
+                getMinKm(ctx),
+                getMinHora(ctx),
+                getMinMinuto(ctx)
+            )
+            expandido = true
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun removerCardExpandido() {
+        try {
+            cardExpandidoView?.let { windowManager?.removeView(it) }
+        } catch (_: Exception) {
+        } finally {
+            cardExpandidoView = null
+            txtCardTitulo = null
+            txtCardDetalhes = null
+            txtCardMetas = null
+            expandido = false
+        }
+    }
+
+    private fun removerTudo() {
+        removerCardExpandido()
+        try {
+            bolinhaView?.let { windowManager?.removeView(it) }
+        } catch (_: Exception) {
+        } finally {
+            bolinhaView = null
+        }
+    }
+
+    override fun onDestroy() {
+        removerTudo()
+        try {
+            textRecognizer.close()
+        } catch (_: Exception) {
+        }
+        screenshotExecutor.shutdown()
+        super.onDestroy()
+    }
+
+    override fun onInterrupt() {
+        removerTudo()
+    }
+}
