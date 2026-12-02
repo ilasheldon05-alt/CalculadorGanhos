@@ -36,8 +36,8 @@ class OfertaAccessibilityService : AccessibilityService() {
         private const val DEFAULT_MIN_KM = 1.50
         private const val DEFAULT_MIN_HORA = 26.00
         private const val DEFAULT_MIN_MINUTO = 0.40
-        private const val INTERVALO_LEITURA_MS = 450L
-        private const val INTERVALO_OCR_MS = 1800L
+        private const val INTERVALO_LEITURA_MS = 350L
+        private const val INTERVALO_OCR_MS = 900L
 
         private val PACOTES_IGNORADOS = setOf(
             "com.android.systemui",
@@ -61,17 +61,9 @@ class OfertaAccessibilityService : AccessibilityService() {
             return normalizado.toDoubleOrNull() ?: padrao
         }
 
-        fun getMinKm(context: Context): Double {
-            return lerMinimo(context, KEY_MIN_KM, DEFAULT_MIN_KM)
-        }
-
-        fun getMinHora(context: Context): Double {
-            return lerMinimo(context, KEY_MIN_HORA, DEFAULT_MIN_HORA)
-        }
-
-        fun getMinMinuto(context: Context): Double {
-            return lerMinimo(context, KEY_MIN_MINUTO, DEFAULT_MIN_MINUTO)
-        }
+        fun getMinKm(context: Context): Double = lerMinimo(context, KEY_MIN_KM, DEFAULT_MIN_KM)
+        fun getMinHora(context: Context): Double = lerMinimo(context, KEY_MIN_HORA, DEFAULT_MIN_HORA)
+        fun getMinMinuto(context: Context): Double = lerMinimo(context, KEY_MIN_MINUTO, DEFAULT_MIN_MINUTO)
     }
 
     private var ultimoTempoLeituraMs: Long = 0L
@@ -123,39 +115,21 @@ class OfertaAccessibilityService : AccessibilityService() {
         val pkg = evento.packageName?.toString() ?: ""
 
         garantirBolinhaNaTela()
-
         if (isPacoteIgnorado(pkg)) return
 
         val agora = System.currentTimeMillis()
         if (agora - ultimoTempoLeituraMs < INTERVALO_LEITURA_MS) return
 
         val textos = mutableListOf<String>()
-
-        try {
-            rootInActiveWindow?.let { root ->
-                coletarTextos(root, textos)
-            }
-        } catch (_: Exception) {
-        }
-
-        try {
-            evento.source?.let { src ->
-                coletarTextos(src, textos)
-            }
-        } catch (_: Exception) {
-        }
-
+        try { rootInActiveWindow?.let { coletarTextos(it, textos) } } catch (_: Exception) {}
+        try { evento.source?.let { coletarTextos(it, textos) } } catch (_: Exception) {}
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 windows?.forEach { win ->
-                    try {
-                        win.root?.let { coletarTextos(it, textos) }
-                    } catch (_: Exception) {
-                    }
+                    try { win.root?.let { coletarTextos(it, textos) } } catch (_: Exception) {}
                 }
             }
-        } catch (_: Exception) {
-        }
+        } catch (_: Exception) {}
 
         ultimoTempoLeituraMs = agora
         val textoTela = textos.distinct().joinToString(" | ")
@@ -169,7 +143,10 @@ class OfertaAccessibilityService : AccessibilityService() {
     }
 
     private fun tentarLerPorScreenshot(pkg: String, agora: Long) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            ultimaLeitura = "[$pkg] OCR exige Android 11+"
+            return
+        }
         if (ocrEmAndamento) return
         if (agora - ultimoTempoOcrMs < INTERVALO_OCR_MS) return
 
@@ -191,6 +168,7 @@ class OfertaAccessibilityService : AccessibilityService() {
                             screenshot.hardwareBuffer.close()
 
                             if (bitmap == null) {
+                                ultimaLeitura = "[$pkg] Falha ao criar bitmap"
                                 ocrEmAndamento = false
                                 return
                             }
@@ -198,17 +176,28 @@ class OfertaAccessibilityService : AccessibilityService() {
                             val image = InputImage.fromBitmap(bitmap, 0)
                             textRecognizer.process(image)
                                 .addOnSuccessListener { visionText ->
-                                    val textoOcr = visionText.text.replace("\n", " | ")
+                                    val textoOcr = visionText.text.replace("\n", " | ").trim()
                                     val resultadoOcr = avaliarOferta(textoOcr)
                                     if (resultadoOcr != null) {
                                         processarResultado(pkg, resultadoOcr)
+                                    } else {
+                                        val amostra = textoOcr.take(140)
+                                        ultimaLeitura = "[$pkg] OCR sem oferta: $amostra"
+                                        if (ultimaAprovada == null) {
+                                            ultimoTextoResumo = "OCR sem oferta completa.\n$amostra"
+                                            if (expandido) {
+                                                handler.post { mostrarCardExpandido() }
+                                            }
+                                        }
                                     }
                                     ocrEmAndamento = false
                                 }
-                                .addOnFailureListener {
+                                .addOnFailureListener { e ->
+                                    ultimaLeitura = "[$pkg] Erro ML Kit: ${e.message}"
                                     ocrEmAndamento = false
                                 }
-                        } catch (_: Exception) {
+                        } catch (e: Exception) {
+                            ultimaLeitura = "[$pkg] Erro captura: ${e.message}"
                             ocrEmAndamento = false
                         } finally {
                             bitmap?.recycle()
@@ -216,11 +205,13 @@ class OfertaAccessibilityService : AccessibilityService() {
                     }
 
                     override fun onFailure(errorCode: Int) {
+                        ultimaLeitura = "[$pkg] takeScreenshot falhou (cod $errorCode)"
                         ocrEmAndamento = false
                     }
                 }
             )
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            ultimaLeitura = "[$pkg] Excecao screenshot: ${e.message}"
             ocrEmAndamento = false
         }
     }
@@ -243,7 +234,9 @@ class OfertaAccessibilityService : AccessibilityService() {
     )
 
     private fun avaliarOferta(textoTela: String): Avaliacao? {
-        val valorMatch = Regex("""R\$\s*(\d+(?:[.,]\d{1,2})?)""", RegexOption.IGNORE_CASE).find(textoTela)
+        if (textoTela.isBlank()) return null
+
+        val valorMatch = Regex("""R\s*\$?\s*(\d+(?:[.,]\d{1,2})?)""", RegexOption.IGNORE_CASE).find(textoTela)
         val valor = valorMatch?.groupValues?.getOrNull(1)?.replace(",", ".")?.toDoubleOrNull() ?: return null
 
         val kmMatch = Regex("""(\d+(?:[.,]\d{1,2})?)\s*km\b""", RegexOption.IGNORE_CASE).find(textoTela)
@@ -511,7 +504,8 @@ class OfertaAccessibilityService : AccessibilityService() {
                     }
                     setOnClickListener { removerCardExpandido() }
                 }
-                                acoesRow.addView(btnReset)
+
+                acoesRow.addView(btnReset)
                 acoesRow.addView(btnOcultar)
 
                 container.addView(topoRow)
