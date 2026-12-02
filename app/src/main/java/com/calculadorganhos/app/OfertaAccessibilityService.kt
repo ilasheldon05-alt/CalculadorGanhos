@@ -21,6 +21,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -80,10 +81,22 @@ class OfertaAccessibilityService : AccessibilityService() {
     private var ultimoTextoResumo = "Nenhuma oferta calculada ainda.\nAguardando chamada na tela..."
     private var ultimaAprovada: Boolean? = null
     private var ultimoPorKm: Double = 0.0
+    private var recognizer: TextRecognizer? = null
     private val handler = Handler(Looper.getMainLooper())
     private val screenshotExecutor = Executors.newSingleThreadExecutor()
-    private val textRecognizer by lazy {
-        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+
+    private fun obterRecognizer(): TextRecognizer {
+        return recognizer ?: TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).also {
+            recognizer = it
+        }
+    }
+
+    private fun reiniciarRecognizer() {
+        try {
+            recognizer?.close()
+        } catch (_: Exception) {
+        }
+        recognizer = null
     }
 
     private val cicloMonitoramento = object : Runnable {
@@ -214,7 +227,7 @@ class OfertaAccessibilityService : AccessibilityService() {
                             }
 
                             val image = InputImage.fromBitmap(bitmap, 0)
-                            textRecognizer.process(image)
+                            obterRecognizer().process(image)
                                 .addOnSuccessListener { visionText ->
                                     val textoOcr = visionText.text.replace("\n", " | ").trim()
                                     val resultadoOcr = avaliarOferta(textoOcr)
@@ -233,10 +246,12 @@ class OfertaAccessibilityService : AccessibilityService() {
                                     ocrEmAndamento = false
                                 }
                                 .addOnFailureListener { e ->
-                                    ultimaLeitura = "[$pkg] Erro ML Kit: ${e.message}"
+                                    reiniciarRecognizer()
+                                    ultimaLeitura = "[$pkg] OCR reiniciando: ${e.message}"
                                     ocrEmAndamento = false
                                 }
                         } catch (e: Exception) {
+                            reiniciarRecognizer()
                             ultimaLeitura = "[$pkg] Erro captura: ${e.message}"
                             ocrEmAndamento = false
                         } finally {
@@ -287,7 +302,6 @@ class OfertaAccessibilityService : AccessibilityService() {
             .replace("RS ", "R$ ")
             .replace("rs ", "R$ ")
 
-        // Exige R$ para evitar calcular valores soltos fora de ofertas reais
         val valor = Regex("""R\$\s*(\d+(?:[.,]\d{1,2})?)""", RegexOption.IGNORE_CASE)
             .findAll(texto)
             .mapNotNull { it.groupValues.getOrNull(1)?.replace(",", ".")?.toDoubleOrNull() }
@@ -365,325 +379,3 @@ class OfertaAccessibilityService : AccessibilityService() {
         )
         return Avaliacao(resumo, aprovada, porKm)
     }
-
-    private fun criarFundoBolinha(corHex: Int): GradientDrawable {
-        return GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(corHex)
-            setStroke(5, Color.WHITE)
-        }
-    }
-
-    private fun criarFundoCard(corHex: Int): GradientDrawable {
-        return GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = 28f
-            setColor(corHex)
-            setStroke(3, Color.parseColor("#66FFFFFF"))
-        }
-    }
-
-    private fun resetarLeituraBolinha() {
-        ultimoResumoProcessado = ""
-        ultimoTextoResumo = "Nenhuma oferta calculada ainda.\nAguardando chamada na tela..."
-        ultimaAprovada = null
-        ultimoPorKm = 0.0
-        ultimaLeitura = "Aguardando oferta na tela (Uber / 99 / 99Food)..."
-        atualizarVisualBolinha()
-    }
-
-    private fun atualizarVisualBolinha() {
-        handler.post {
-            try {
-                val cor = when (ultimaAprovada) {
-                    true -> Color.parseColor("#F21B5E20")
-                    false -> Color.parseColor("#F2B71C1C")
-                    null -> Color.parseColor("#F2263238")
-                }
-                bolinhaView?.background = criarFundoBolinha(cor)
-                bolinhaView?.text = if (ultimaAprovada == null) {
-                    "CG"
-                } else {
-                    String.format(Locale.US, "%.2f", ultimoPorKm)
-                }
-
-                if (expandido) {
-                    mostrarCardExpandido()
-                }
-            } catch (_: Exception) {
-            }
-        }
-    }
-
-    private fun garantirBolinhaNaTela() {
-        val ctx: Context = this@OfertaAccessibilityService
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(ctx)) return
-
-        handler.post {
-            try {
-                if (windowManager == null) {
-                    windowManager = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-                }
-                if (bolinhaView == null) {
-                    val tamanho = 144
-                    val bolinha = TextView(ctx).apply {
-                        text = "CG"
-                        textSize = 15f
-                        setTextColor(Color.WHITE)
-                        setTypeface(typeface, Typeface.BOLD)
-                        gravity = Gravity.CENTER
-                        background = criarFundoBolinha(Color.parseColor("#F2263238"))
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                            elevation = 12f
-                        }
-                    }
-
-                    val tipoJanela = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                    } else {
-                        @Suppress("DEPRECATION")
-                        WindowManager.LayoutParams.TYPE_PHONE
-                    }
-
-                    val params = WindowManager.LayoutParams(
-                        tamanho,
-                        tamanho,
-                        tipoJanela,
-                        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                        PixelFormat.TRANSLUCENT
-                    ).apply {
-                        gravity = Gravity.TOP or Gravity.START
-                        x = 24
-                        y = 260
-                    }
-
-                    var initialX = 0
-                    var initialY = 0
-                    var touchX = 0f
-                    var touchY = 0f
-                    var moveu = false
-
-                    bolinha.setOnTouchListener { _, event ->
-                        when (event.action) {
-                            MotionEvent.ACTION_DOWN -> {
-                                initialX = params.x
-                                initialY = params.y
-                                touchX = event.rawX
-                                touchY = event.rawY
-                                moveu = false
-                                true
-                            }
-                            MotionEvent.ACTION_MOVE -> {
-                                val dx = (event.rawX - touchX).toInt()
-                                val dy = (event.rawY - touchY).toInt()
-                                if (Math.abs(dx) > 10 || Math.abs(dy) > 10) {
-                                    moveu = true
-                                }
-                                params.x = Math.max(0, initialX + dx)
-                                params.y = Math.max(0, initialY + dy)
-                                windowManager?.updateViewLayout(bolinha, params)
-                                true
-                            }
-                            MotionEvent.ACTION_UP -> {
-                                if (!moveu) {
-                                    alternarCardExpandido()
-                                }
-                                true
-                            }
-                            else -> false
-                        }
-                    }
-
-                    windowManager?.addView(bolinha, params)
-                    bolinhaView = bolinha
-                }
-                atualizarVisualBolinha()
-            } catch (_: Exception) {
-            }
-        }
-    }
-
-    private fun alternarCardExpandido() {
-        if (expandido) {
-            removerCardExpandido()
-        } else {
-            mostrarCardExpandido()
-        }
-    }
-
-    private fun mostrarCardExpandido() {
-        val ctx: Context = this@OfertaAccessibilityService
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(ctx)) return
-
-        try {
-            if (windowManager == null) {
-                windowManager = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-            }
-            if (cardExpandidoView == null) {
-                val container = LinearLayout(ctx).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(36, 28, 36, 28)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                        elevation = 16f
-                    }
-                }
-
-                val topoRow = LinearLayout(ctx).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                }
-
-                val titulo = TextView(ctx).apply {
-                    textSize = 18f
-                    setTextColor(Color.WHITE)
-                    setTypeface(typeface, Typeface.BOLD)
-                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                }
-
-                val btnFechar = TextView(ctx).apply {
-                    text = "✕"
-                    textSize = 18f
-                    setTextColor(Color.WHITE)
-                    setTypeface(typeface, Typeface.BOLD)
-                    setPadding(24, 6, 12, 6)
-                    setOnClickListener { removerCardExpandido() }
-                }
-
-                topoRow.addView(titulo)
-                topoRow.addView(btnFechar)
-
-                val detalhes = TextView(ctx).apply {
-                    textSize = 15f
-                    setTextColor(Color.WHITE)
-                    setPadding(0, 12, 0, 10)
-                }
-
-                val metas = TextView(ctx).apply {
-                    textSize = 13f
-                    setTextColor(Color.parseColor("#E0E0E0"))
-                    setPadding(0, 0, 0, 16)
-                }
-
-                val acoesRow = LinearLayout(ctx).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                }
-
-                val btnReset = Button(ctx).apply {
-                    text = "RESETAR CG"
-                    textSize = 12f
-                    setTextColor(Color.WHITE)
-                    setBackgroundColor(Color.parseColor("#37474F"))
-                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        setMargins(0, 0, 12, 0)
-                    }
-                    setOnClickListener { resetarLeituraBolinha() }
-                }
-
-                val btnOcultar = Button(ctx).apply {
-                    text = "FECHAR"
-                    textSize = 12f
-                    setTextColor(Color.WHITE)
-                    setBackgroundColor(Color.parseColor("#212121"))
-                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        setMargins(12, 0, 0, 0)
-                    }
-                    setOnClickListener { removerCardExpandido() }
-                }
-
-                acoesRow.addView(btnReset)
-                acoesRow.addView(btnOcultar)
-
-                container.addView(topoRow)
-                container.addView(detalhes)
-                container.addView(metas)
-                container.addView(acoesRow)
-
-                val tipoJanela = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                } else {
-                    @Suppress("DEPRECATION")
-                    WindowManager.LayoutParams.TYPE_PHONE
-                }
-
-                val params = WindowManager.LayoutParams(
-                    WindowManager.LayoutParams.MATCH_PARENT,
-                    WindowManager.LayoutParams.WRAP_CONTENT,
-                    tipoJanela,
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                    PixelFormat.TRANSLUCENT
-                ).apply {
-                    gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                    x = 24
-                    y = 430
-                    width = WindowManager.LayoutParams.MATCH_PARENT
-                }
-
-                container.setOnClickListener { removerCardExpandido() }
-                windowManager?.addView(container, params)
-                cardExpandidoView = container
-                txtCardTitulo = titulo
-                txtCardDetalhes = detalhes
-                txtCardMetas = metas
-            }
-
-            val corFundo = when (ultimaAprovada) {
-                true -> Color.parseColor("#F21B5E20")
-                false -> Color.parseColor("#F2B71C1C")
-                null -> Color.parseColor("#F2263238")
-            }
-            cardExpandidoView?.background = criarFundoCard(corFundo)
-
-            val linhas = ultimoTextoResumo.split("\n")
-            txtCardTitulo?.text = linhas.getOrElse(0) { "Calculador de Ganhos" }
-            txtCardDetalhes?.text = linhas.getOrElse(1) { ultimoTextoResumo }
-            txtCardMetas?.text = String.format(
-                Locale.US,
-                "Mínimos ativos: R$ %.2f/km · R$ %.2f/h · R$ %.2f/min",
-                getMinKm(ctx),
-                getMinHora(ctx),
-                getMinMinuto(ctx)
-            )
-            expandido = true
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun removerCardExpandido() {
-        try {
-            cardExpandidoView?.let { windowManager?.removeView(it) }
-        } catch (_: Exception) {
-        } finally {
-            cardExpandidoView = null
-            txtCardTitulo = null
-            txtCardDetalhes = null
-            txtCardMetas = null
-            expandido = false
-        }
-    }
-
-    private fun removerTudo() {
-        servicoAtivo = false
-        handler.removeCallbacks(cicloMonitoramento)
-        removerCardExpandido()
-        try {
-            bolinhaView?.let { windowManager?.removeView(it) }
-        } catch (_: Exception) {
-        } finally {
-            bolinhaView = null
-        }
-    }
-
-    override fun onDestroy() {
-        removerTudo()
-        try {
-            textRecognizer.close()
-        } catch (_: Exception) {
-        }
-        screenshotExecutor.shutdown()
-        super.onDestroy()
-    }
-
-    override fun onInterrupt() {
-        removerTudo()
-    }
-}
