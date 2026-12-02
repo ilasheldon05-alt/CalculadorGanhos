@@ -39,7 +39,7 @@ class OfertaAccessibilityService : AccessibilityService() {
         private const val DEFAULT_MIN_MINUTO = 0.40
         private const val CICLO_ATIVO_MS = 1100L
         private const val LARGURA_MAX_OCR = 720
-        private const val PAUSA_FALHA_OCR_MS = 2200L
+        private const val PAUSA_FALHA_OCR_MS = 6000L
 
         private val PACOTES_ALVO = setOf(
             "com.ubercab.driver",
@@ -209,6 +209,9 @@ class OfertaAccessibilityService : AccessibilityService() {
         if (resultado != null) {
             processarResultado(pkgDetectado, resultado)
         } else {
+            if (textoTela.isNotBlank() && ultimaAprovada == null && System.currentTimeMillis() < bloquearOcrAteMs) {
+                ultimaLeitura = "[$pkgDetectado] Nós: ${textoTela.take(140)}"
+            }
             tentarLerPorScreenshot(pkgDetectado)
         }
     }
@@ -266,13 +269,17 @@ class OfertaAccessibilityService : AccessibilityService() {
                                 .addOnFailureListener { e ->
                                     reiniciarRecognizer()
                                     bloquearOcrAteMs = System.currentTimeMillis() + PAUSA_FALHA_OCR_MS
-                                    ultimaLeitura = "[$pkg] OCR indisponivel: ${e.message}"
+                                    if (ultimaAprovada == null) {
+                                        ultimaLeitura = "[$pkg] OCR indisponivel (${e.message?.take(60)})"
+                                    }
                                     ocrEmAndamento = false
                                 }
                         } catch (e: Exception) {
                             reiniciarRecognizer()
                             bloquearOcrAteMs = System.currentTimeMillis() + PAUSA_FALHA_OCR_MS
-                            ultimaLeitura = "[$pkg] Erro captura: ${e.message}"
+                            if (ultimaAprovada == null) {
+                                ultimaLeitura = "[$pkg] Erro captura: ${e.message?.take(60)}"
+                            }
                             ocrEmAndamento = false
                         } finally {
                             bitmap?.recycle()
@@ -281,12 +288,8 @@ class OfertaAccessibilityService : AccessibilityService() {
 
                     override fun onFailure(errorCode: Int) {
                         bloquearOcrAteMs = System.currentTimeMillis() + PAUSA_FALHA_OCR_MS
-                        ultimaLeitura = "[$pkg] Screenshot bloqueado (cod $errorCode)"
                         if (ultimaAprovada == null) {
-                            ultimoTextoResumo = "Captura bloqueada (cod $errorCode)\nVerifique se a app bloqueia print."
-                            if (expandido) {
-                                handler.post { mostrarCardExpandido() }
-                            }
+                            ultimaLeitura = "[$pkg] Screenshot bloqueado (cod $errorCode)"
                         }
                         ocrEmAndamento = false
                     }
@@ -294,7 +297,9 @@ class OfertaAccessibilityService : AccessibilityService() {
             )
         } catch (e: Exception) {
             bloquearOcrAteMs = System.currentTimeMillis() + PAUSA_FALHA_OCR_MS
-            ultimaLeitura = "[$pkg] Excecao screenshot: ${e.message}"
+            if (ultimaAprovada == null) {
+                ultimaLeitura = "[$pkg] Excecao screenshot: ${e.message?.take(60)}"
+            }
             ocrEmAndamento = false
         }
     }
